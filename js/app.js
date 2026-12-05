@@ -1,0 +1,462 @@
+import { midiLabel, freqToMidi, centsOff, intervalText, median } from './notes.js';
+import { Microphone, detectPitch } from './pitch.js';
+import { playSequence, stopAll } from './synth.js';
+import { VOICE_TYPES, CHART_RANGE, DETECT_RANGE, REFERENCE_SCALES, demoNotes, classify } from './voices.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const RECORD_MS = 6000;      // duração máxima de cada gravação
+const MIN_HOLD_MS = 350;     // tempo mínimo segurando a nota para valer
+const SAME_NOTE = 0.7;       // tolerância (semitons) para considerar a mesma nota
+
+const state = { screen: 'intro', sex: null, low: null, high: null, history: [] };
+const mic = new Microphone();
+
+/* ---------------------------------------------------------------- navegação */
+
+const ORDER = ['intro', 'sex', 'types', 'low', 'high', 'result'];
+
+function go(screen, { push = true } = {}) {
+  stopAll();
+  stopRecording();
+  if (push && state.screen !== screen) state.history.push(state.screen);
+  state.screen = screen;
+
+  const section = screen === 'low' || screen === 'high' ? 'capture' : screen;
+  $$('.screen').forEach((el) => { el.hidden = el.dataset.screen !== section; });
+
+  $('#back').hidden = screen === 'intro';
+  $('#steps').hidden = screen === 'intro';
+  const idx = ORDER.indexOf(screen);
+  $$('#steps li').forEach((li) => {
+    const i = ORDER.indexOf(li.dataset.for);
+    li.classList.toggle('done', i < idx);
+    li.classList.toggle('current', i === idx);
+  });
+
+  if (screen === 'types') renderTypes();
+  if (screen === 'low' || screen === 'high') enterCapture(screen);
+  if (screen === 'result') renderResult();
+  window.scrollTo(0, 0);
+}
+
+$('#back').addEventListener('click', () => {
+  const prev = state.history.pop();
+  go(prev || 'intro', { push: false });
+});
+
+document.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-go]');
+  if (target) go(target.dataset.go);
+});
+
+$$('[data-sex]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    if (state.sex !== btn.dataset.sex) { state.low = state.high = null; }
+    state.sex = btn.dataset.sex;
+    go('types');
+  }),
+);
+
+/* ------------------------------------------------------- gráfico de extensão */
+
+/** Barra horizontal sobre um teclado, mostrando uma extensão. */
+function rangeRow({ label, low, high, color, highlight = false }) {
+  const { min, max } = CHART_RANGE[state.sex];
+  const pct = (m) => ((Math.min(max, Math.max(min, m)) - min) / (max - min)) * 100;
+  const row = document.createElement('div');
+  row.className = 'range-row' + (highlight ? ' highlight' : '');
+  row.innerHTML = `
+    <span class="range-label">${label}</span>
+    <div class="range-track">
+      <div class="keys"></div>
+      <div class="range-bar" style="left:${pct(low)}%;width:${pct(high) - pct(low)}%;--c:${color}">
+        <span>${midiLabel(low).pt}</span><span>${midiLabel(high).pt}</span>
+      </div>
+      <div class="range-marker" hidden></div>
+    </div>`;
+  row.markAt = (m) => {
+    const mk = $('.range-marker', row);
+    mk.hidden = m == null;
+    if (m != null) mk.style.left = `${pct(m)}%`;
+  };
+  return row;
+}
+
+function axisRow() {
+  const { min, max } = CHART_RANGE[state.sex];
+  const row = document.createElement('div');
+  row.className = 'range-row axis';
+  let ticks = '';
+  for (let m = Math.ceil(min / 12) * 12; m <= max; m += 12) {
+    ticks += `<span style="left:${((m - min) / (max - min)) * 100}%">${midiLabel(m).pt}</span>`;
+  }
+  row.innerHTML = `<span class="range-label"></span><div class="range-track">${ticks}</div>`;
+  return row;
+}
+
+/* ------------------------------------------------------------ tipos de voz */
+
+function playButton(label, notes, row, btnClass = 'btn ghost small') {
+  const btn = document.createElement('button');
+  btn.className = btnClass;
+  btn.innerHTML = `▶ ${label}`;
+  btn.addEventListener('click', async () => {
+    if (btn.classList.contains('playing')) { stopAll(); return; }
+    $$('.playing').forEach((b) => b.classList.remove('playing'));
+    btn.classList.add('playing');
+    await playSequence(notes, { noteDur: 0.6, lastHold: 1.3, onNote: (m) => row && row.markAt(m) });
+    btn.classList.remove('playing');
+    row && row.markAt(null);
+  });
+  return btn;
+}
+
+function renderTypes() {
+  const list = $('#types-list');
+  list.innerHTML = '';
+  for (const type of VOICE_TYPES[state.sex]) {
+    const card = document.createElement('article');
+    card.className = 'type-card';
+    card.style.setProperty('--c', type.color);
+    card.innerHTML = `
+      <header>
+        <h3>${type.name}</h3>
+        <span class="range-text">${midiLabel(type.low).pt} – ${midiLabel(type.high).pt}</span>
+      </header>
+      <p>${type.desc}</p>`;
+    const chart = document.createElement('div');
+    chart.className = 'range-chart compact';
+    const row = rangeRow({ label: '', low: type.low, high: type.high, color: type.color });
+    chart.append(row);
+    card.append(chart);
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    actions.append(
+      playButton('Ouvir', demoNotes(type.low, type.high), row),
+      playButton('Grave', [type.low], row, 'btn text small'),
+      playButton('Agudo', [type.high], row, 'btn text small'),
+    );
+    card.append(actions);
+    list.append(card);
+  }
+}
+
+/* ---------------------------------------------------------------- captura */
+
+const cap = {
+  kind: null,
+  recording: false,
+  timer: 0,
+  startedAt: 0,
+  segments: [],     // notas sustentadas: { midi, start, end }
+  current: null,    // segmento em andamento
+  recent: [],       // últimas leituras, para suavizar o display
+  trace: [],        // pontos para o gráfico { t, midi }
+  result: null,
+};
+
+const COPY = {
+  low: {
+    title: 'Sua nota mais grave',
+    hint: 'Ouça a referência descendo e acompanhe. Depois grave: comece numa nota confortável e vá descendo devagar, segurando a última que sair limpa (sem chiado).',
+    label: 'Sua nota mais grave',
+  },
+  high: {
+    title: 'Sua nota mais aguda',
+    hint: 'Ouça a referência subindo. Depois grave: vá subindo devagar e segure a nota mais aguda que sair com conforto. Não precisa gritar nem forçar.',
+    label: 'Sua nota mais aguda',
+  },
+};
+
+function enterCapture(kind) {
+  cap.kind = kind;
+  $('#cap-title').textContent = COPY[kind].title;
+  $('#cap-hint').textContent = COPY[kind].hint;
+  $('#cap-error').hidden = true;
+  resetCaptureUi();
+  const saved = kind === 'low' ? state.low : state.high;
+  if (saved != null) showCaptureResult(saved);
+}
+
+function resetCaptureUi() {
+  cap.result = null;
+  cap.trace = [];
+  $('#cap-result').hidden = true;
+  $('#cap-record').hidden = false;
+  $('#tuner-note').textContent = '—';
+  $('#tuner-sub').textContent = 'Toque em gravar e cante um “áá”';
+  $('#cents-mark').style.left = '50%';
+  $('#level-bar').style.width = '0%';
+  drawTrace();
+}
+
+$('#cap-ref').addEventListener('click', async () => {
+  const btn = $('#cap-ref');
+  if (btn.classList.contains('playing')) { stopAll(); return; }
+  stopRecording();
+  btn.classList.add('playing');
+  $('span', btn).textContent = 'Tocando… (toque para parar)';
+  await playSequence(REFERENCE_SCALES[state.sex][cap.kind], {
+    noteDur: 0.7,
+    lastHold: 1.4,
+    onNote: (m) => {
+      $('#tuner-note').textContent = midiLabel(m).pt;
+      $('#tuner-sub').textContent = `Referência · ${midiLabel(m).en}`;
+    },
+  });
+  btn.classList.remove('playing');
+  $('span', btn).textContent = 'Ouvir referência';
+  if (!cap.recording) {
+    $('#tuner-note').textContent = '—';
+    $('#tuner-sub').textContent = 'Agora toque em gravar e cante';
+  }
+});
+
+$('#cap-record').addEventListener('click', () => (cap.recording ? finishRecording() : startRecording()));
+$('#cap-retry').addEventListener('click', () => {
+  if (cap.kind === 'low') state.low = null; else state.high = null;
+  resetCaptureUi();
+  startRecording();
+});
+$('#cap-hear').addEventListener('click', () => cap.result != null && playSequence([cap.result], { lastHold: 1.5 }));
+$('#cap-next').addEventListener('click', () => go(cap.kind === 'low' ? 'high' : 'result'));
+
+async function startRecording() {
+  stopAll();
+  $('#cap-error').hidden = true;
+  if (!Microphone.isSupported()) {
+    return showError('Este navegador não deu acesso ao microfone. Abra o app por HTTPS (ou localhost) num navegador atualizado.');
+  }
+  cap.segments = [];
+  cap.current = null;
+  cap.recent = [];
+  cap.trace = [];
+  cap.result = null;
+  $('#cap-result').hidden = true;
+  try {
+    await mic.start(onFrame);
+  } catch (err) {
+    const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+    return showError(denied
+      ? 'Sem permissão para o microfone. Libere o acesso nas configurações do navegador e tente de novo.'
+      : 'Não foi possível abrir o microfone. Verifique se outro app está usando e tente de novo.');
+  }
+  cap.recording = true;
+  cap.startedAt = performance.now();
+  $('#cap-record').classList.add('on');
+  $('#cap-record-label').textContent = 'Parar';
+  $('#tuner-sub').textContent = 'Ouvindo…';
+  cap.timer = setTimeout(finishRecording, RECORD_MS);
+}
+
+function stopRecording() {
+  clearTimeout(cap.timer);
+  mic.stop();
+  cap.recording = false;
+  $('#cap-record').classList.remove('on');
+  $('#cap-record-label').textContent = 'Gravar';
+  $('#cap-record').style.setProperty('--p', 0);
+}
+
+function finishRecording() {
+  if (!cap.recording) return;
+  closeSegment();
+  stopRecording();
+  const notes = cap.segments.map((s) => s.midi);
+  if (!notes.length) {
+    $('#tuner-sub').textContent = 'Não deu para ouvir uma nota firme';
+    return showError('Não consegui identificar uma nota sustentada. Chegue mais perto do microfone e segure a nota por pelo menos 1 segundo.');
+  }
+  const midi = cap.kind === 'low' ? Math.min(...notes) : Math.max(...notes);
+  if (cap.kind === 'low') state.low = midi; else state.high = midi;
+  showCaptureResult(midi);
+}
+
+function showCaptureResult(midi) {
+  cap.result = Math.round(midi);
+  const { pt, en } = midiLabel(midi);
+  $('#cap-result-label').textContent = COPY[cap.kind].label;
+  $('#cap-result-note').textContent = `${pt} (${en})`;
+  $('#tuner-note').textContent = pt;
+  $('#cap-result').hidden = false;
+  $('#cap-record').hidden = true;
+
+  const bad = state.low != null && state.high != null && state.high <= state.low;
+  if (cap.kind === 'high' && bad) {
+    showError('A nota aguda saiu igual ou mais grave que a nota grave. Toque em Repetir e tente subir mais.');
+    $('#cap-next').disabled = true;
+  } else {
+    $('#cap-next').disabled = false;
+  }
+  drawTrace();
+}
+
+function showError(msg) {
+  const el = $('#cap-error');
+  el.textContent = msg;
+  el.hidden = false;
+}
+
+function closeSegment() {
+  const c = cap.current;
+  if (c && c.end - c.start >= MIN_HOLD_MS) cap.segments.push({ midi: median(c.values), start: c.start, end: c.end });
+  cap.current = null;
+}
+
+function onFrame({ freq, clarity, rms }, now) {
+  const elapsed = now - cap.startedAt;
+  $('#level-bar').style.width = `${Math.min(100, rms * 600)}%`;
+  $('#cap-record').style.setProperty('--p', Math.min(1, elapsed / RECORD_MS));
+
+  const range = DETECT_RANGE[state.sex];
+  let midi = freq ? freqToMidi(freq) : null;
+  if (midi != null && (midi < range.min || midi > range.max || clarity < 0.8)) midi = null;
+
+  if (midi == null) {
+    closeSegment();
+    cap.recent = [];
+  } else {
+    // Suaviza o display com a mediana das últimas leituras
+    cap.recent.push(midi);
+    if (cap.recent.length > 5) cap.recent.shift();
+    const smooth = median(cap.recent);
+    const { pt, en } = midiLabel(smooth);
+    $('#tuner-note').textContent = pt;
+    $('#tuner-sub').textContent = `${en} · ${freq.toFixed(0)} Hz`;
+    $('#cents-mark').style.left = `${50 + centsOff(smooth)}%`;
+
+    const c = cap.current;
+    if (c && Math.abs(smooth - median(c.values)) < SAME_NOTE) {
+      c.values.push(smooth);
+      c.end = now;
+    } else {
+      closeSegment();
+      cap.current = { values: [smooth], start: now, end: now };
+    }
+    cap.trace.push({ t: elapsed, midi: smooth });
+  }
+  drawTrace();
+}
+
+/* -------------------------------------------- gráfico da voz em tempo real */
+
+function drawTrace() {
+  const canvas = $('#pitch-canvas');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !state.sex) return;
+  if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+
+  const { min, max } = CHART_RANGE[state.sex];
+  const y = (m) => h - ((m - min) / (max - min)) * h;
+  const x = (t) => (t / RECORD_MS) * w;
+
+  // Linhas do teclado (Dó em destaque)
+  g.font = '10px system-ui, sans-serif';
+  for (let m = min; m <= max; m++) {
+    const isC = m % 12 === 0;
+    const black = [1, 3, 6, 8, 10].includes(m % 12);
+    g.fillStyle = black ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.05)';
+    g.fillRect(0, y(m + 0.5), w, (y(m - 0.5) - y(m + 0.5)) - 1);
+    if (isC) {
+      g.fillStyle = 'rgba(255,255,255,0.35)';
+      g.fillText(midiLabel(m).pt, 4, y(m) + 3);
+    }
+  }
+
+  // Faixas dos tipos de voz (bem sutis)
+  for (const type of VOICE_TYPES[state.sex]) {
+    g.fillStyle = type.color + '22';
+    const xs = w - 6 - VOICE_TYPES[state.sex].indexOf(type) * 6;
+    g.fillRect(xs - 4, y(type.high), 4, y(type.low) - y(type.high));
+  }
+
+  // Resultado já encontrado
+  if (cap.result != null) {
+    g.strokeStyle = '#ffd166';
+    g.setLineDash([6, 5]);
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(0, y(cap.result));
+    g.lineTo(w, y(cap.result));
+    g.stroke();
+    g.setLineDash([]);
+  }
+
+  // Curva da voz
+  g.fillStyle = '#7c5cff';
+  for (const p of cap.trace) {
+    g.beginPath();
+    g.arc(x(p.t), y(p.midi), 2.2, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+window.addEventListener('resize', drawTrace);
+
+/* --------------------------------------------------------------- resultado */
+
+function renderResult() {
+  const { sex, low, high } = state;
+  if (low == null || high == null) return go('low', { push: false });
+  const ranking = classify(sex, low, high);
+  const best = ranking[0].type;
+
+  $('#res-title').textContent = best.name;
+  $('#res-title').style.color = best.color;
+  $('#res-desc').textContent = best.desc;
+  $('#res-low').textContent = midiLabel(low).pt;
+  $('#res-high').textContent = midiLabel(high).pt;
+  $('#res-span').textContent = intervalText(high - low);
+
+  const chart = $('#res-chart');
+  chart.innerHTML = '';
+  chart.append(axisRow());
+  const me = rangeRow({ label: 'Você', low, high, color: '#7c5cff', highlight: true });
+  chart.append(me);
+  let bestRow = me;
+  for (const type of VOICE_TYPES[sex]) {
+    const row = rangeRow({ label: type.name, low: type.low, high: type.high, color: type.color });
+    if (type === best) bestRow = row;
+    chart.append(row);
+  }
+
+  $('#res-scores').innerHTML = ranking.map(({ type, score }) => `
+    <div class="score">
+      <span>${type.name}</span>
+      <div class="score-bar"><div style="width:${Math.round(score * 100)}%;--c:${type.color}"></div></div>
+      <b>${Math.round(score * 100)}%</b>
+    </div>`).join('');
+
+  const warn = $('#res-warning');
+  warn.hidden = high - low >= 12;
+  warn.textContent = 'Sua extensão medida ficou menor que uma oitava. Vale refazer com calma, aquecendo a voz antes: o resultado fica mais confiável.';
+
+  const replace = (id, label, notes, row) => {
+    const old = $(id);
+    const btn = playButton(label, notes, row, 'btn ghost');
+    btn.id = id.slice(1);
+    old.replaceWith(btn);
+  };
+  replace('#res-play-me', 'Ouvir minha extensão', demoNotes(low, high), me);
+  replace('#res-play-type', `Ouvir ${best.name}`, demoNotes(best.low, best.high), bestRow);
+}
+
+$('#res-again').addEventListener('click', () => {
+  state.low = state.high = null;
+  go('low');
+});
+
+/* -------------------------------------------------------------- PWA */
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+// Exposto para testes manuais no console
+window.voxme = { state, detectPitch, go };

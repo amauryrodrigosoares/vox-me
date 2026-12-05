@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#15121f">
+  <meta name="description" content="Descubra seu tipo de voz: cante sua nota mais grave e a mais aguda e veja se você é baixo, barítono, tenor, contralto, mezzo ou soprano.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Vox Me · descubra sua voz</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button id="back" class="icon-btn" aria-label="Voltar" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <span class="brand">Vox<b>Me</b></span>
+    <ol class="steps" id="steps" aria-label="Etapas" hidden>
+      <li data-for="sex">Voz</li>
+      <li data-for="types">Tipos</li>
+      <li data-for="low">Grave</li>
+      <li data-for="high">Agudo</li>
+      <li data-for="result">Resultado</li>
+    </ol>
+  </header>
+
+  <main>
+    <!-- 1. Boas-vindas -->
+    <section class="screen" data-screen="intro">
+      <div class="hero">
+        <div class="hero-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+        <h1>Descubra a sua voz</h1>
+        <p class="lead">Em 2 minutos você canta sua nota mais <strong>grave</strong> e a mais <strong>aguda</strong>, e a gente mostra qual é o seu tipo de voz.</p>
+      </div>
+      <ul class="how">
+        <li><span>1</span>Conte se sua voz é masculina ou feminina</li>
+        <li><span>2</span>Ouça como soa cada tipo de voz</li>
+        <li><span>3</span>Cante a nota mais grave e a mais aguda que conseguir, sem forçar</li>
+      </ul>
+      <p class="note">Precisamos do microfone. O áudio é analisado só no seu aparelho e não é gravado nem enviado.</p>
+      <button class="btn primary big" data-go="sex">Começar</button>
+    </section>
+
+    <!-- 2. H ou M -->
+    <section class="screen" data-screen="sex" hidden>
+      <h2>Sua voz é masculina ou feminina?</h2>
+      <p class="lead">Cada grupo tem seus próprios tipos de voz e extensões.</p>
+      <div class="choice-grid">
+        <button class="choice" data-sex="M">
+          <span class="choice-badge">H</span>
+          <span class="choice-title">Homem</span>
+          <span class="choice-sub">Baixo · Barítono · Tenor</span>
+        </button>
+        <button class="choice" data-sex="F">
+          <span class="choice-badge">M</span>
+          <span class="choice-title">Mulher</span>
+          <span class="choice-sub">Contralto · Mezzo · Soprano</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 3. Conheça os tipos -->
+    <section class="screen" data-screen="types" hidden>
+      <h2>Conheça os tipos de voz</h2>
+      <p class="lead">Toque em <b>Ouvir</b> para escutar do grave ao agudo de cada tipo. As barras mostram a extensão no teclado.</p>
+      <div id="types-list" class="types-list"></div>
+      <button class="btn primary big" data-go="low">Agora é a sua vez</button>
+    </section>
+
+    <!-- 4/5. Captura (grave e agudo) -->
+    <section class="screen" data-screen="capture" hidden>
+      <h2 id="cap-title"></h2>
+      <p class="lead" id="cap-hint"></p>
+
+      <button class="btn ghost" id="cap-ref">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        <span>Ouvir referência</span>
+      </button>
+
+      <div class="tuner" id="tuner">
+        <div class="tuner-note" id="tuner-note">—</div>
+        <div class="tuner-sub" id="tuner-sub">Toque em gravar e cante um “áá”</div>
+        <div class="cents" aria-hidden="true"><div class="cents-mark" id="cents-mark"></div></div>
+      </div>
+
+      <canvas id="pitch-canvas" class="pitch-canvas" height="180" aria-label="Gráfico da altura da sua voz ao longo do tempo"></canvas>
+
+      <div class="level" aria-hidden="true"><div id="level-bar"></div></div>
+
+      <button class="btn record big" id="cap-record">
+        <span class="rec-dot"></span><span id="cap-record-label">Gravar</span>
+      </button>
+      <p class="error" id="cap-error" hidden></p>
+
+      <div class="cap-result" id="cap-result" hidden>
+        <div>
+          <span class="cap-result-label" id="cap-result-label"></span>
+          <strong class="cap-result-note" id="cap-result-note"></strong>
+        </div>
+        <div class="row">
+          <button class="btn ghost small" id="cap-hear">▶ Ouvir</button>
+          <button class="btn ghost small" id="cap-retry">Repetir</button>
+        </div>
+        <button class="btn primary big" id="cap-next">Continuar</button>
+      </div>
+    </section>
+
+    <!-- 6. Resultado -->
+    <section class="screen" data-screen="result" hidden>
+      <p class="eyebrow">Sua voz provavelmente é</p>
+      <h1 class="result-title" id="res-title"></h1>
+      <p class="lead" id="res-desc"></p>
+
+      <div class="card stats">
+        <div><span>Nota grave</span><strong id="res-low"></strong></div>
+        <div><span>Nota aguda</span><strong id="res-high"></strong></div>
+        <div><span>Extensão</span><strong id="res-span"></strong></div>
+      </div>
+
+      <div class="row wrap">
+        <button class="btn ghost" id="res-play-me">▶ Ouvir minha extensão</button>
+        <button class="btn ghost" id="res-play-type">▶ Ouvir o tipo</button>
+      </div>
+
+      <h3>Sua extensão comparada</h3>
+      <div id="res-chart" class="range-chart"></div>
+
+      <h3>Compatibilidade</h3>
+      <div id="res-scores" class="scores"></div>
+
+      <p class="note" id="res-warning" hidden></p>
+      <p class="note">É uma estimativa baseada na sua extensão, principalmente na nota grave. Timbre, região de passagem e conforto também definem uma voz. Para uma classificação precisa, procure um professor de canto. Com treino, a extensão aumenta.</p>
+
+      <div class="row wrap">
+        <button class="btn primary" id="res-again">Refazer o teste</button>
+        <button class="btn ghost" data-go="sex">Trocar H/M</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
