@@ -80,6 +80,12 @@ function sing(c, dest, freq, t, dur) {
   osc.stop(t + dur + 0.05);
   lfo.stop(t + dur + 0.05);
   active.push(osc, lfo);
+  osc.onended = () => { active = active.filter((n) => n !== osc && n !== lfo); };
+}
+
+/** Agenda uma nota para o instante `when` do relógio do AudioContext. */
+export function singAt(midi, when, dur) {
+  sing(getAudioContext(), getOutput(), midiToFreq(midi), when, dur);
 }
 
 export function stopAll() {

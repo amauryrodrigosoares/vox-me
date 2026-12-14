@@ -89,7 +89,7 @@
 
       <canvas id="pitch-canvas" class="pitch-canvas" height="180" aria-label="Gráfico da altura da sua voz ao longo do tempo"></canvas>
 
-      <div class="level" aria-hidden="true"><div id="level-bar"></div></div>
+      <div class="mic-level" aria-hidden="true"><div id="level-bar"></div></div>
 
       <button class="btn record big" id="cap-record">
         <span class="rec-dot"></span><span id="cap-record-label">Gravar</span>
@@ -132,15 +132,137 @@
       <h3>Compatibilidade</h3>
       <div id="res-scores" class="scores"></div>
 
+      <p class="banner" id="res-gained" hidden></p>
+      <button class="btn primary big" data-tab="train">Treinar minha voz</button>
+
       <p class="note" id="res-warning" hidden></p>
       <p class="note">É uma estimativa baseada na sua extensão, principalmente na nota grave. Timbre, região de passagem e conforto também definem uma voz. Para uma classificação precisa, procure um professor de canto. Com treino, a extensão aumenta.</p>
 
       <div class="row wrap">
-        <button class="btn primary" id="res-again">Refazer o teste</button>
+        <button class="btn ghost" id="res-again">Refazer o teste</button>
         <button class="btn ghost" data-go="sex">Trocar H/M</button>
       </div>
     </section>
+
+    <!-- Treinar -->
+    <section class="screen" data-screen="train" hidden>
+      <h2>Treinar</h2>
+      <div id="tr-setup" class="card stack">
+        <p class="lead">Os vocalizes se ajustam à sua voz. Para isso, precisamos conhecer sua extensão.</p>
+        <button class="btn primary big" data-go="sex">Fazer o teste (2 min)</button>
+        <p class="note">Ou comece com uma extensão média:</p>
+        <div class="row">
+          <button class="btn ghost" data-default-range="M">Homem</button>
+          <button class="btn ghost" data-default-range="F">Mulher</button>
+        </div>
+      </div>
+      <div id="tr-content" class="stack">
+        <div class="card range-card">
+          <div><strong id="tr-range"></strong><p class="note" id="tr-range-note"></p></div>
+          <button class="btn ghost small" id="tr-test" data-go="sex"></button>
+        </div>
+        <div id="tr-list" class="stack"></div>
+      </div>
+    </section>
+
+    <!-- Exercício guiado -->
+    <section class="screen" data-screen="exercise" hidden>
+      <h2 id="ex-title"></h2>
+      <p class="lead" id="ex-tip"></p>
+
+      <div id="ex-setup" class="stack">
+        <div class="segmented" role="group" aria-label="Modo">
+          <button data-mode="echo">Sem fone</button>
+          <button data-mode="phones">Com fone</button>
+        </div>
+        <p class="note" id="ex-mode-note"></p>
+        <div class="segmented" role="group" aria-label="Duração">
+          <button data-length="short">Curto</button>
+          <button data-length="full">Extensão toda</button>
+        </div>
+        <p class="note" id="ex-info"></p>
+        <p class="error" id="ex-error" role="alert" hidden></p>
+        <button class="btn primary big" id="ex-start">Começar</button>
+        <p class="note">Pare se sentir dor, aperto ou rouquidão.</p>
+      </div>
+
+      <div id="ex-play" class="stack" hidden>
+        <div class="ex-phase" id="ex-phase" aria-live="polite"></div>
+        <canvas id="ex-canvas" class="pitch-canvas tall" aria-label="Notas do exercício e a linha da sua voz"></canvas>
+        <div class="ex-live" id="ex-live"></div>
+        <div class="card stats">
+          <div><span>Alvo</span><strong id="ex-target">—</strong></div>
+          <div><span>Você</span><strong id="ex-voice">—</strong></div>
+          <div><span>Sua nota</span><strong id="ex-average">—</strong></div>
+        </div>
+        <div class="level-bar" aria-hidden="true"><div id="ex-progress"></div></div>
+        <p class="note" id="ex-count"></p>
+        <button class="btn ghost big" id="ex-stop">Parar</button>
+      </div>
+
+      <div id="ex-done" class="stack center" hidden>
+        <div id="ex-stars" class="big-stars"></div>
+        <div><span class="eyebrow">Sua nota</span><strong class="ex-score" id="ex-score"></strong></div>
+        <p class="lead" id="ex-feedback"></p>
+        <p class="banner" id="ex-unlocked" hidden></p>
+        <button class="btn primary big" id="ex-again">Fazer de novo</button>
+        <button class="btn ghost big" data-tab="train">Ver outros vocalizes</button>
+      </div>
+    </section>
+
+    <!-- Afinador -->
+    <section class="screen" data-screen="tuner" hidden>
+      <h2>Afinador</h2>
+      <div class="tuner">
+        <div class="tuner-note" id="tn-note">—</div>
+        <div class="tuner-sub" id="tn-sub"></div>
+        <div class="cents" aria-hidden="true"><div class="cents-mark" id="tn-mark"></div></div>
+        <div class="tn-status" id="tn-status"></div>
+      </div>
+      <canvas id="tn-canvas" class="pitch-canvas" aria-label="Linha da sua voz nos últimos segundos"></canvas>
+      <div class="card stats two">
+        <div><span>Nota segura</span><strong id="tn-hold">0,0 s</strong></div>
+        <div><span>Recorde</span><strong id="tn-best">0,0 s</strong></div>
+      </div>
+      <p class="error" id="tn-error" role="alert" hidden></p>
+      <button class="btn record big" id="tn-toggle"><span class="rec-dot"></span><span id="tn-toggle-label">Começar a ouvir</span></button>
+
+      <div class="row between"><strong id="tn-target"></strong><button class="btn text small" id="tn-clear" hidden>Limpar</button></div>
+      <p class="note">Toque numa tecla para ouvir a nota e tentar acertar.</p>
+      <div class="keys-scroll"><div class="piano" id="tn-keys"></div></div>
+      <button class="btn ghost small" id="tn-drone" hidden>Manter o som (use fone)</button>
+    </section>
+
+    <!-- Progresso -->
+    <section class="screen" data-screen="progress" hidden>
+      <h2>Progresso</h2>
+      <div class="card stats">
+        <div><span>Dias seguidos</span><strong id="pg-streak"></strong></div>
+        <div><span>Treinos</span><strong id="pg-times"></strong></div>
+        <div><span>Estrelas</span><strong id="pg-stars"></strong></div>
+      </div>
+      <h3>Extensão em cada teste</h3>
+      <div class="card" id="pg-range-wrap"><div id="pg-range"></div></div>
+      <p class="note" id="pg-retest-note"></p>
+      <button class="btn ghost" id="pg-retest" data-go="sex"></button>
+      <h3>Vocalizes</h3>
+      <div class="card table-wrap">
+        <table>
+          <thead><tr><th scope="col">Vocalize</th><th scope="col">Melhor</th><th scope="col">Média</th><th scope="col">Vezes</th></tr></thead>
+          <tbody id="pg-vocalizes"></tbody>
+        </table>
+      </div>
+      <p class="note">Tudo fica guardado só neste aparelho.</p>
+      <button class="btn text small" id="pg-clear">Apagar meus dados</button>
+    </section>
   </main>
+
+  <nav class="tabs" aria-label="Seções">
+    <button data-tab="test"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Teste</button>
+    <button data-tab="train"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h5M9.500 12h5M16 7h5"/></svg>Treinar</button>
+    <button data-tab="tuner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 0 1 16 0M12 17l3-6"/></svg>Afinador</button>
+    <button data-tab="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6M12 20V9M19 20V4"/></svg>Progresso</button>
+  </nav>
 
   <script type="module" src="js/app.js"></script>
 </body>

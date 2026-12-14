@@ -14,13 +14,33 @@ App web e mobile (PWA) para quem quer **descobrir a própria voz**.
 
 Durante a gravação o app mostra a nota em tempo real (nome em português + notação científica, Hz e afinação em cents) e um gráfico da altura da voz.
 
+## Treino
+
+- **Treinar:** vocalizes guiados em dois níveis. As notas alvo passam na tela com a linha da voz por cima, e cada repetição sobe meio tom dentro da extensão medida no teste.
+  - **Sem fone:** o app canta o trecho, fica em silêncio e a pessoa repete.
+  - **Com fone:** o app canta junto.
+- **Afinador:** mostra a nota cantada em tempo real, com nota alvo opcional.
+- **Progresso:** dias seguidos, evolução da extensão e notas por vocalize, guardados só no aparelho (`localStorage`).
+
+### Como a nota de 0 a 10 é calculada
+
+Cada nota cantada vale pela **proximidade** com a nota do vocalize, medida em cents (100 cents = 1 semitom):
+
+| Distância | Nota |
+|---|---|
+| até 10 cents | 10 |
+| no limite da tolerância do nível (50 no nível 1, 35 no nível 2) | 6 |
+| o dobro da tolerância ou mais | 0 |
+
+Entre esses pontos a nota cai aos poucos. O início de cada nota não conta, e ficar em silêncio desconta. A nota final é a média: a partir de 5 vale 1 estrela, 7 vale 2 e 8,5 vale 3. O nível 2 abre com 4 estrelas no nível 1.
+
 ## Rodando
 
 Não há build nem dependências: são arquivos estáticos.
 
 ```bash
 npm run dev      # serve em http://localhost:5173
-npm test         # testes da detecção de altura e da classificação
+npm test         # testes da detecção, da classificação e dos vocalizes
 npm run icons    # regenera os ícones PNG
 ```
 
@@ -36,6 +56,11 @@ No celular, use "Adicionar à tela inicial" para instalar como app.
 | `styles.css` | Visual (mobile first, tema escuro) |
 | `js/app.js` | Navegação, gravação, gráficos e resultado |
 | `js/pitch.js` | Detecção de altura (algoritmo YIN) e acesso ao microfone |
+| `js/train.js` | Lista de vocalizes e o exercício guiado |
+| `js/exercises.js` | Catálogo, transposição e pontuação (funções puras) |
+| `js/tuner.js` | Afinador |
+| `js/progress.js`, `js/store.js` | Tela de progresso e dados no aparelho |
+| `js/roll.js` | Desenho do teclado e da linha da voz |
 | `js/synth.js` | Voz sintetizada (vogal "á" com formantes e vibrato) para as referências |
 | `js/voices.js` | Tipos de voz, extensões e classificação |
 | `js/notes.js` | Conversões entre notas, MIDI e frequência |

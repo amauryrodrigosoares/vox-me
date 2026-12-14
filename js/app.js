@@ -2,6 +2,10 @@ import { midiLabel, freqToMidi, centsOff, intervalText, median } from './notes.j
 import { Microphone, detectPitch } from './pitch.js';
 import { playSequence, stopAll } from './synth.js';
 import { VOICE_TYPES, CHART_RANGE, DETECT_RANGE, REFERENCE_SCALES, demoNotes, classify } from './voices.js';
+import { store } from './store.js';
+import { enterTuner, leaveTuner } from './tuner.js';
+import { enterTrain, enterExercise, leaveExercise } from './train.js';
+import { enterProgress } from './progress.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -10,24 +14,41 @@ const RECORD_MS = 6000;      // duração máxima de cada gravação
 const MIN_HOLD_MS = 350;     // tempo mínimo segurando a nota para valer
 const SAME_NOTE = 0.7;       // tolerância (semitons) para considerar a mesma nota
 
-const state = { screen: 'intro', sex: null, low: null, high: null, history: [] };
+const state = { screen: 'intro', sex: null, low: null, high: null, history: [], testScreen: 'intro', gained: null };
+restoreTest();
+
+/** Traz de volta o último teste feito neste aparelho */
+function restoreTest() {
+  const p = store.get().profile;
+  if (p && !p.estimated) Object.assign(state, { sex: p.sex, low: p.low, high: p.high, testScreen: 'result' });
+}
 const mic = new Microphone();
 
 /* ---------------------------------------------------------------- navegação */
 
 const ORDER = ['intro', 'sex', 'types', 'low', 'high', 'result'];
 
+const TAB_OF = { train: 'train', exercise: 'train', tuner: 'tuner', progress: 'progress' };
+
 function go(screen, { push = true } = {}) {
+  if (state.screen === 'tuner') leaveTuner();
+  if (state.screen === 'exercise') leaveExercise();
   stopAll();
   stopRecording();
+  const inTest = ORDER.includes(screen);
+  if (inTest) state.testScreen = screen;
   if (push && state.screen !== screen) state.history.push(state.screen);
   state.screen = screen;
 
   const section = screen === 'low' || screen === 'high' ? 'capture' : screen;
   $$('.screen').forEach((el) => { el.hidden = el.dataset.screen !== section; });
 
-  $('#back').hidden = screen === 'intro';
-  $('#steps').hidden = screen === 'intro';
+  $('#back').hidden = !previous();
+  $('#steps').hidden = !inTest || screen === 'intro';
+  $$('.tabs button').forEach((b) => {
+    if (b.dataset.tab === (TAB_OF[screen] || 'test')) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   const idx = ORDER.indexOf(screen);
   $$('#steps li').forEach((li) => {
     const i = ORDER.indexOf(li.dataset.for);
@@ -38,12 +59,40 @@ function go(screen, { push = true } = {}) {
   if (screen === 'types') renderTypes();
   if (screen === 'low' || screen === 'high') enterCapture(screen);
   if (screen === 'result') renderResult();
+  if (screen === 'train') enterTrain(() => go('exercise'));
+  if (screen === 'exercise' && !enterExercise()) return go('train', { push: false });
+  if (screen === 'tuner') enterTuner();
+  if (screen === 'progress') enterProgress();
   window.scrollTo(0, 0);
 }
 
+/** Tela anterior, ou null se não há para onde voltar */
+function previous() {
+  if (state.history.length) return state.history.at(-1);
+  if (state.screen === 'exercise') return 'train';
+  return ['sex', 'types', 'low', 'high'].includes(state.screen) ? ORDER[ORDER.indexOf(state.screen) - 1] : null;
+}
+
 $('#back').addEventListener('click', () => {
-  const prev = state.history.pop();
-  go(prev || 'intro', { push: false });
+  const prev = previous();
+  state.history.pop();
+  if (prev) go(prev, { push: false });
+});
+
+document.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-tab]');
+  if (!target) return;
+  state.history = [];
+  go(target.dataset.tab === 'test' ? state.testScreen : target.dataset.tab, { push: false });
+});
+
+// Em segundo plano o navegador pausa a análise: encerra o que estiver ouvindo
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && ['tuner', 'exercise'].includes(state.screen)) go(state.screen, { push: false });
+});
+
+document.addEventListener('voxme:cleared', () => {
+  Object.assign(state, { sex: null, low: null, high: null, testScreen: 'intro', gained: null });
 });
 
 document.addEventListener('click', (e) => {
@@ -53,7 +102,7 @@ document.addEventListener('click', (e) => {
 
 $$('[data-sex]').forEach((btn) =>
   btn.addEventListener('click', () => {
-    if (state.sex !== btn.dataset.sex) { state.low = state.high = null; }
+    state.low = state.high = null;
     state.sex = btn.dataset.sex;
     go('types');
   }),
@@ -221,14 +270,18 @@ $('#cap-retry').addEventListener('click', () => {
   startRecording();
 });
 $('#cap-hear').addEventListener('click', () => cap.result != null && playSequence([cap.result], { lastHold: 1.5 }));
-$('#cap-next').addEventListener('click', () => go(cap.kind === 'low' ? 'high' : 'result'));
+$('#cap-next').addEventListener('click', () => {
+  if (cap.kind === 'low') return go('high');
+  if (state.low == null) return go('low');
+  // Voltar e avançar sem regravar não conta como um teste novo
+  if (state.dirty) state.gained = store.addTest(state);
+  state.dirty = false;
+  go('result');
+});
 
 async function startRecording() {
   stopAll();
   $('#cap-error').hidden = true;
-  if (!Microphone.isSupported()) {
-    return showError('Este navegador não deu acesso ao microfone. Abra o app por HTTPS (ou localhost) num navegador atualizado.');
-  }
   cap.segments = [];
   cap.current = null;
   cap.recent = [];
@@ -236,12 +289,9 @@ async function startRecording() {
   cap.result = null;
   $('#cap-result').hidden = true;
   try {
-    await mic.start(onFrame);
+    if (!(await mic.start(onFrame))) return; // saiu da tela antes de liberar o microfone
   } catch (err) {
-    const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
-    return showError(denied
-      ? 'Sem permissão para o microfone. Libere o acesso nas configurações do navegador e tente de novo.'
-      : 'Não foi possível abrir o microfone. Verifique se outro app está usando e tente de novo.');
+    return showError(Microphone.errorMessage(err));
   }
   cap.recording = true;
   cap.startedAt = performance.now();
@@ -271,6 +321,7 @@ function finishRecording() {
   }
   const midi = cap.kind === 'low' ? Math.min(...notes) : Math.max(...notes);
   if (cap.kind === 'low') state.low = midi; else state.high = midi;
+  state.dirty = true;
   showCaptureResult(midi);
 }
 
@@ -433,6 +484,13 @@ function renderResult() {
       <b>${Math.round(score * 100)}%</b>
     </div>`).join('');
 
+  const notes = [state.gained?.low, state.gained?.high].filter((m) => m != null).map((m) => midiLabel(m).pt);
+  $('#res-gained').hidden = !notes.length;
+  $('#res-gained').textContent = notes.length === 1
+    ? `Nova nota conquistada: ${notes[0]}!`
+    : `Novas notas conquistadas: ${notes.join(' e ')}!`;
+  state.gained = null;
+
   const warn = $('#res-warning');
   warn.hidden = high - low >= 12;
   warn.textContent = 'Sua extensão medida ficou menor que uma oitava. Vale refazer com calma, aquecendo a voz antes: o resultado fica mais confiável.';
@@ -451,6 +509,10 @@ $('#res-again').addEventListener('click', () => {
   state.low = state.high = null;
   go('low');
 });
+
+// Quem já tem perfil cai direto no treino
+if (store.get().profile) go('train', { push: false });
+else go('intro', { push: false });
 
 /* -------------------------------------------------------------- PWA */
 

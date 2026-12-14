@@ -35,6 +35,21 @@ export function intervalText(semitones) {
   return parts.join(' e ');
 }
 
+/**
+ * Suaviza leituras com a mediana dos últimos `windowS` segundos.
+ * Usa tempo, não número de quadros, para não atrasar em aparelhos lentos.
+ * Devolve uma função (t, midi|null) => midi|null.
+ */
+export function smoother(windowS) {
+  let recent = [];
+  return (t, midi) => {
+    if (midi == null) { recent = []; return null; }
+    recent = recent.filter((r) => r.t > t - windowS);
+    recent.push({ t, midi });
+    return median(recent.map((r) => r.midi));
+  };
+}
+
 export function median(values) {
   if (!values.length) return NaN;
   const s = [...values].sort((a, b) => a - b);

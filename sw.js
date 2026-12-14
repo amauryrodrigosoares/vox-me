@@ -1,14 +1,20 @@
 // Service worker: deixa o app funcionando offline depois da primeira visita.
-const CACHE = 'voxme-v1';
+const CACHE = 'voxme-v2';
 const ASSETS = [
   './',
   'index.html',
   'styles.css',
   'manifest.webmanifest',
   'js/app.js',
+  'js/exercises.js',
   'js/notes.js',
   'js/pitch.js',
+  'js/progress.js',
+  'js/roll.js',
+  'js/store.js',
   'js/synth.js',
+  'js/train.js',
+  'js/tuner.js',
   'js/voices.js',
   'icons/icon.svg',
   'icons/icon-192.png',
@@ -29,9 +35,10 @@ self.addEventListener('activate', (e) => {
 
 // Rede primeiro (para pegar atualizações), cache como reserva offline
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache: confere a versão no servidor, para não misturar arquivos novos e antigos
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));

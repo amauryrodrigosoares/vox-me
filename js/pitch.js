@@ -64,19 +64,37 @@ export class Microphone {
   constructor() {
     this.stream = null;
     this.raf = 0;
+    this.session = 0;
   }
 
   static isSupported() {
     return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   }
 
-  async start(onFrame) {
+  /** Mensagem para a pessoa quando start() falha */
+  static errorMessage(err) {
+    if (!Microphone.isSupported()) {
+      return 'Este navegador não deu acesso ao microfone. Abra o app por HTTPS (ou localhost) num navegador atualizado.';
+    }
+    return err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
+      ? 'Sem permissão para o microfone. Libere o acesso nas configurações do navegador e tente de novo.'
+      : 'Não foi possível abrir o microfone. Verifique se outro app está usando e tente de novo.';
+  }
+
+  /** @returns {Promise<boolean>} false se stop() foi chamado enquanto a permissão era pedida */
+  async start(onFrame, options) {
     this.stop();
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const session = this.session;
+    const ctx = getAudioContext(); // ainda dentro do toque do usuário (exigência do iOS)
+    const stream = await navigator.mediaDevices.getUserMedia({
       // Sem processamento: esses filtros distorcem a altura da voz
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
-    const ctx = getAudioContext();
+    if (session !== this.session) {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
+    this.stream = stream;
     this.source = ctx.createMediaStreamSource(this.stream);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 2048;
@@ -84,14 +102,17 @@ export class Microphone {
     const buf = new Float32Array(this.analyser.fftSize);
 
     const tick = (now) => {
-      this.analyser.getFloatTimeDomainData(buf);
-      onFrame(detectPitch(buf, ctx.sampleRate), now);
+      // Agenda antes de onFrame, para que um stop() lá dentro cancele o próximo quadro
       this.raf = requestAnimationFrame(tick);
+      this.analyser.getFloatTimeDomainData(buf);
+      onFrame(detectPitch(buf, ctx.sampleRate, options), now);
     };
     this.raf = requestAnimationFrame(tick);
+    return true;
   }
 
   stop() {
+    this.session++;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     if (this.source) this.source.disconnect();
