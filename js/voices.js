@@ -36,6 +36,35 @@ export const DETECT_RANGE = {
   F: { min: noteToMidi('C3'), max: noteToMidi('C7') },
 };
 
+// Até onde o app sugere ir além no teste, e as frequências que precisa ouvir para isso
+export const CHALLENGE_LIMIT = {
+  M: { low: noteToMidi('C2'), high: noteToMidi('B5') },
+  F: { low: noteToMidi('C#3'), high: noteToMidi('E6') },
+};
+export const PITCH_OPTIONS = {
+  M: { minFreq: 55, maxFreq: 1100 },
+  F: { minFreq: 100, maxFreq: 1500 },
+};
+
+/**
+ * Avalia uma tentativa de ir além. Uma tentativa ruim nunca piora o resultado.
+ * @param {'low'|'high'} kind
+ * @param {number[]} notes notas sustentadas na tentativa
+ * @returns {{ value: number, attempt: number|null, improved: boolean, reached: boolean }}
+ */
+export function judgeAttempt(kind, notes, best, target) {
+  if (!notes.length) return { value: best, attempt: null, improved: false, reached: false };
+  const dir = kind === 'low' ? -1 : 1;
+  const attempt = kind === 'low' ? Math.min(...notes) : Math.max(...notes);
+  const improved = Math.round(attempt) * dir > Math.round(best) * dir;
+  return {
+    value: improved ? attempt : best,
+    attempt,
+    improved,
+    reached: Math.round(attempt) * dir >= target * dir,
+  };
+}
+
 // Sons de referência das etapas de gravação
 export const REFERENCE_SCALES = {
   M: {

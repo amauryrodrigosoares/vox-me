@@ -1,7 +1,7 @@
 import { midiLabel, freqToMidi, centsOff, intervalText, median } from './notes.js';
 import { Microphone, detectPitch } from './pitch.js';
 import { playSequence, stopAll } from './synth.js';
-import { VOICE_TYPES, CHART_RANGE, DETECT_RANGE, REFERENCE_SCALES, demoNotes, classify } from './voices.js';
+import { VOICE_TYPES, CHART_RANGE, DETECT_RANGE, REFERENCE_SCALES, CHALLENGE_LIMIT, PITCH_OPTIONS, demoNotes, classify, judgeAttempt } from './voices.js';
 import { store } from './store.js';
 import { enterTuner, leaveTuner } from './tuner.js';
 import { enterTrain, enterExercise, leaveExercise } from './train.js';
@@ -204,6 +204,9 @@ const cap = {
   recent: [],       // últimas leituras, para suavizar o display
   trace: [],        // pontos para o gráfico { t, midi }
   result: null,
+  target: null,     // nota sugerida na tentativa de ir além
+  suggestion: null, // nota escolhida no seletor
+  attempt: 0,       // muda sempre que algo interrompe a gravação
 };
 
 const COPY = {
@@ -231,6 +234,8 @@ function enterCapture(kind) {
 
 function resetCaptureUi() {
   cap.result = null;
+  cap.target = null;
+  cap.suggestion = null;
   cap.trace = [];
   $('#cap-result').hidden = true;
   $('#cap-record').hidden = false;
@@ -279,8 +284,75 @@ $('#cap-next').addEventListener('click', () => {
   go('result');
 });
 
-async function startRecording() {
+/* ---- ir além: o app sugere uma nota mais extrema e a pessoa tenta alcançar */
+
+const bestNote = () => (cap.kind === 'low' ? state.low : state.high);
+const away = () => (cap.kind === 'low' ? -1 : 1);
+
+function showChallenge(message) {
+  const limit = CHALLENGE_LIMIT[state.sex][cap.kind];
+  const first = Math.round(bestNote()) + away();
+  const done = (first - limit) * away() > 0;
+  $('#cap-challenge').hidden = done;
+  if (done) return;
+  $('#ch-title').textContent = cap.kind === 'low' ? 'Consegue ir mais grave?' : 'Consegue ir mais agudo?';
+  $('#ch-msg').textContent = message || 'Ouça a nota sugerida e tente alcançar. Se arranhar ou apertar a garganta, pare por aqui.';
+  suggest(cap.suggestion ?? first);
+}
+
+/** Escolhe a nota sugerida, sempre além do melhor resultado e dentro do limite */
+function suggest(midi) {
+  const limit = CHALLENGE_LIMIT[state.sex][cap.kind];
+  const first = Math.round(bestNote()) + away();
+  const lo = Math.min(first, limit);
+  const hi = Math.max(first, limit);
+  cap.suggestion = Math.max(lo, Math.min(hi, midi));
+  $('#ch-note').textContent = midiLabel(cap.suggestion).pt;
+  $('#ch-down').disabled = cap.suggestion <= lo;
+  $('#ch-up').disabled = cap.suggestion >= hi;
+}
+
+$('#ch-down').addEventListener('click', () => suggest(cap.suggestion - 1));
+$('#ch-up').addEventListener('click', () => suggest(cap.suggestion + 1));
+$('#ch-try').addEventListener('click', async () => {
+  const target = cap.suggestion;
+  stopRecording();
+  const attempt = cap.attempt;
+  $('#cap-error').hidden = true;
+  $('#cap-result').hidden = true;
+  cap.trace = [];
+  cap.target = target;
+  $('#tuner-note').textContent = midiLabel(target).pt;
+  $('#tuner-sub').textContent = 'Ouça a nota sugerida…';
+  drawTrace();
+  $('#tuner').scrollIntoView({ block: 'center' });
+  await playSequence([target], { lastHold: 1.8 });
+  if (attempt !== cap.attempt) return; // saiu da tela ou começou outra coisa
+  await startRecording(target);
+  if (!cap.recording && attempt === cap.attempt) showCaptureResult(bestNote());
+});
+
+function finishChallenge(notes) {
+  const { target } = cap;
+  const r = judgeAttempt(cap.kind, notes, bestNote(), target);
+  if (r.improved) {
+    if (cap.kind === 'low') state.low = r.value; else state.high = r.value;
+    state.dirty = true;
+  }
+  // Conseguiu: sugere a próxima. Não conseguiu: mantém a mesma nota para tentar de novo.
+  cap.suggestion = r.reached ? null : target;
+  const name = (m) => midiLabel(m).pt;
+  const message = r.attempt == null
+    ? 'Não ouvimos uma nota firme. Segure por pelo menos 1 segundo e tente de novo.'
+    : r.reached ? `Conseguiu! Você chegou em ${name(r.attempt)}. Quer tentar mais uma?`
+      : r.improved ? `Você avançou até ${name(r.attempt)}! Falta pouco para ${name(target)}.`
+        : `Desta vez saiu ${name(r.attempt)}. Sua melhor nota continua sendo ${name(bestNote())}.`;
+  showCaptureResult(bestNote(), message);
+}
+
+async function startRecording(target = null) {
   stopAll();
+  cap.target = target;
   $('#cap-error').hidden = true;
   cap.segments = [];
   cap.current = null;
@@ -288,8 +360,9 @@ async function startRecording() {
   cap.trace = [];
   cap.result = null;
   $('#cap-result').hidden = true;
+  $('#cap-record').hidden = false;
   try {
-    if (!(await mic.start(onFrame))) return; // saiu da tela antes de liberar o microfone
+    if (!(await mic.start(onFrame, PITCH_OPTIONS[state.sex]))) return; // saiu da tela antes de liberar o microfone
   } catch (err) {
     return showError(Microphone.errorMessage(err));
   }
@@ -297,13 +370,14 @@ async function startRecording() {
   cap.startedAt = performance.now();
   $('#cap-record').classList.add('on');
   $('#cap-record-label').textContent = 'Parar';
-  $('#tuner-sub').textContent = 'Ouvindo…';
+  $('#tuner-sub').textContent = target == null ? 'Ouvindo…' : `Sua vez: tente ${midiLabel(target).pt}`;
   cap.timer = setTimeout(finishRecording, RECORD_MS);
 }
 
 function stopRecording() {
   clearTimeout(cap.timer);
   mic.stop();
+  cap.attempt++;
   cap.recording = false;
   $('#cap-record').classList.remove('on');
   $('#cap-record-label').textContent = 'Gravar';
@@ -315,6 +389,7 @@ function finishRecording() {
   closeSegment();
   stopRecording();
   const notes = cap.segments.map((s) => s.midi);
+  if (cap.target != null) return finishChallenge(notes);
   if (!notes.length) {
     $('#tuner-sub').textContent = 'Não deu para ouvir uma nota firme';
     return showError('Não consegui identificar uma nota sustentada. Chegue mais perto do microfone e segure a nota por pelo menos 1 segundo.');
@@ -322,10 +397,12 @@ function finishRecording() {
   const midi = cap.kind === 'low' ? Math.min(...notes) : Math.max(...notes);
   if (cap.kind === 'low') state.low = midi; else state.high = midi;
   state.dirty = true;
+  cap.suggestion = null;
   showCaptureResult(midi);
 }
 
-function showCaptureResult(midi) {
+function showCaptureResult(midi, message) {
+  cap.target = null;
   cap.result = Math.round(midi);
   const { pt, en } = midiLabel(midi);
   $('#cap-result-label').textContent = COPY[cap.kind].label;
@@ -338,10 +415,14 @@ function showCaptureResult(midi) {
   if (cap.kind === 'high' && bad) {
     showError('A nota aguda saiu igual ou mais grave que a nota grave. Toque em Repetir e tente subir mais.');
     $('#cap-next').disabled = true;
+    $('#cap-challenge').hidden = true;
   } else {
     $('#cap-next').disabled = false;
+    showChallenge(message);
   }
   drawTrace();
+  $('#tuner-sub').textContent = 'Seu melhor até aqui';
+  $('#cap-result').scrollIntoView({ block: 'end' });
 }
 
 function showError(msg) {
@@ -438,6 +519,12 @@ function drawTrace() {
     g.lineTo(w, y(cap.result));
     g.stroke();
     g.setLineDash([]);
+  }
+
+  // Nota sugerida
+  if (cap.target != null) {
+    g.fillStyle = 'rgba(63,198,176,0.45)';
+    g.fillRect(0, y(cap.target + 0.5), w, y(cap.target - 0.5) - y(cap.target + 0.5));
   }
 
   // Curva da voz

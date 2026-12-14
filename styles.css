@@ -183,8 +183,15 @@ h3 { font-size: 16px; margin: 8px 0 0; }
 .cap-result {
   display: flex; flex-direction: column; gap: 12px; padding: 16px;
   border-radius: var(--radius); background: var(--card); border: 1px solid var(--accent);
+  scroll-margin-bottom: calc(84px + env(safe-area-inset-bottom)); /* não ficar atrás da navegação */
 }
 .cap-result > div:first-child { display: flex; flex-direction: column; }
+.cap-result > .challenge {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 0 4px; border-top: 1px solid var(--line);
+}
+.ch-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ch-note { font-size: 26px; font-weight: 800; color: #3fc6b0; }
 .cap-result-label { font-size: 13px; color: var(--muted); }
 .cap-result-note { font-size: 28px; }
 

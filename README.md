@@ -10,6 +10,7 @@ App web e mobile (PWA) para quem quer **descobrir a própria voz**.
    - **M:** Contralto (Fá3–Fá5), Mezzo-soprano (Lá3–Lá5), Soprano (Dó4–Dó6)
 3. Canta a **nota mais grave**. Antes, pode ouvir uma escala de referência descendo.
 4. Canta a **nota mais aguda**, com uma referência subindo.
+   Depois de cada gravação, o app sugere uma nota **meio tom além** e a pessoa tenta alcançar. Se conseguir, vem a próxima. Uma tentativa que falha não piora o resultado.
 5. Vê o resultado: o tipo de voz mais provável, a extensão medida, a comparação com cada tipo e a porcentagem de compatibilidade.
 
 Durante a gravação o app mostra a nota em tempo real (nome em português + notação científica, Hz e afinação em cents) e um gráfico da altura da voz.

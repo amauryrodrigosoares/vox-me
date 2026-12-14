@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectPitch } from '../js/pitch.js';
 import { freqToMidi, midiToFreq, noteToMidi, midiLabel, intervalText } from '../js/notes.js';
-import { classify } from '../js/voices.js';
+import { classify, judgeAttempt, PITCH_OPTIONS } from '../js/voices.js';
 
 const SR = 48000;
 
@@ -26,6 +26,24 @@ test('detecta notas de E2 a C6 com erro menor que 10 cents', () => {
     const err = Math.abs(freqToMidi(freq) - target) * 100;
     assert.ok(err < 10, `${name}: erro de ${err.toFixed(1)} cents`);
   }
+});
+
+test('ouve os extremos do desafio de ir além', () => {
+  for (const [sex, names] of [['M', ['C2', 'C6']], ['F', ['C3', 'E6']]]) {
+    for (const name of names) {
+      const target = noteToMidi(name);
+      const { freq } = detectPitch(voiceLike(midiToFreq(target)), SR, PITCH_OPTIONS[sex]);
+      assert.ok(freq && Math.abs(freqToMidi(freq) - target) < 0.2, `${sex} ${name}: ${freq}`);
+    }
+  }
+});
+
+test('ir além: avança, mas nunca piora', () => {
+  assert.deepEqual(judgeAttempt('low', [47, 44.1], 45, 44), { value: 44.1, attempt: 44.1, improved: true, reached: true });
+  assert.deepEqual(judgeAttempt('low', [48], 45, 44), { value: 45, attempt: 48, improved: false, reached: false });
+  assert.deepEqual(judgeAttempt('low', [44], 45, 42), { value: 44, attempt: 44, improved: true, reached: false });
+  assert.deepEqual(judgeAttempt('high', [60, 67], 65, 66), { value: 67, attempt: 67, improved: true, reached: true });
+  assert.deepEqual(judgeAttempt('high', [], 65, 66), { value: 65, attempt: null, improved: false, reached: false });
 });
 
 test('ignora silêncio', () => {
