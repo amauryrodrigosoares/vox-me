@@ -97,9 +97,13 @@
       <p class="error" id="cap-error" hidden></p>
 
       <div class="cap-result" id="cap-result" hidden>
-        <div>
+        <div class="outcome" id="ch-outcome" role="status" hidden>
+          <span class="outcome-icon" id="oc-icon" aria-hidden="true"></span>
+          <div><strong id="oc-title"></strong><p id="oc-text"></p></div>
+        </div>
+        <div class="cap-best">
           <span class="cap-result-label" id="cap-result-label"></span>
-          <strong class="cap-result-note" id="cap-result-note"></strong>
+          <strong class="cap-result-note"><span id="cap-result-note"></span> <span class="badge" id="cap-new" hidden>nova!</span></strong>
         </div>
         <div class="row">
           <button class="btn ghost small" id="cap-hear">▶ Ouvir</button>
@@ -107,7 +111,8 @@
         </div>
         <div class="challenge" id="cap-challenge">
           <strong id="ch-title"></strong>
-          <p class="note" id="ch-msg" aria-live="polite"></p>
+          <p class="note" id="ch-msg"></p>
+          <p class="ch-history" id="ch-history" hidden></p>
           <div class="ch-pick">
             <button class="btn ghost small" id="ch-down" aria-label="Sugerir meio tom mais grave">↓ Baixar</button>
             <span class="ch-note" id="ch-note"></span>

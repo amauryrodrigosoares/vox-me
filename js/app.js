@@ -205,6 +205,8 @@ const cap = {
   trace: [],        // pontos para o gráfico { t, midi }
   result: null,
   target: null,     // nota sugerida na tentativa de ir além
+  outcome: null,    // resultado da última tentativa de ir além
+  history: [],      // tentativas de ir além nesta etapa
   suggestion: null, // nota escolhida no seletor
   attempt: 0,       // muda sempre que algo interrompe a gravação
 };
@@ -234,6 +236,8 @@ function enterCapture(kind) {
 
 function resetCaptureUi() {
   cap.result = null;
+  cap.outcome = null;
+  cap.history = [];
   cap.target = null;
   cap.suggestion = null;
   cap.trace = [];
@@ -289,14 +293,19 @@ $('#cap-next').addEventListener('click', () => {
 const bestNote = () => (cap.kind === 'low' ? state.low : state.high);
 const away = () => (cap.kind === 'low' ? -1 : 1);
 
-function showChallenge(message) {
+function showChallenge() {
   const limit = CHALLENGE_LIMIT[state.sex][cap.kind];
   const first = Math.round(bestNote()) + away();
   const done = (first - limit) * away() > 0;
   $('#cap-challenge').hidden = done;
   if (done) return;
   $('#ch-title').textContent = cap.kind === 'low' ? 'Consegue ir mais grave?' : 'Consegue ir mais agudo?';
-  $('#ch-msg').textContent = message || 'Ouça a nota sugerida e tente alcançar. Se arranhar ou apertar a garganta, pare por aqui.';
+  $('#ch-msg').textContent = cap.history.length
+    ? 'Use ↓ e ↑ para escolher outra nota.'
+    : 'Ouça a nota sugerida e tente alcançar. Se arranhar ou apertar a garganta, pare por aqui.';
+  $('#ch-history').hidden = !cap.history.length;
+  $('#ch-history').textContent = `Tentativas: ${cap.history
+    .map((h) => `${midiLabel(h.target).pt} ${h.kind === 'progress' ? '↗' : h.kind === 'success' ? '✓' : '✕'}`).join(' · ')}`;
   suggest(cap.suggestion ?? first);
 }
 
@@ -308,6 +317,8 @@ function suggest(midi) {
   const hi = Math.max(first, limit);
   cap.suggestion = Math.max(lo, Math.min(hi, midi));
   $('#ch-note').textContent = midiLabel(cap.suggestion).pt;
+  const again = cap.outcome && cap.outcome.target === cap.suggestion && cap.outcome.kind !== 'success';
+  $('#ch-try').textContent = `▶ Tentar ${midiLabel(cap.suggestion).pt}${again ? ' de novo' : ''}`;
   $('#ch-down').disabled = cap.suggestion <= lo;
   $('#ch-up').disabled = cap.suggestion >= hi;
 }
@@ -322,6 +333,7 @@ $('#ch-try').addEventListener('click', async () => {
   $('#cap-result').hidden = true;
   cap.trace = [];
   cap.target = target;
+  $('#tuner').dataset.outcome = '';
   $('#tuner-note').textContent = midiLabel(target).pt;
   $('#tuner-sub').textContent = 'Ouça a nota sugerida…';
   drawTrace();
@@ -332,22 +344,45 @@ $('#ch-try').addEventListener('click', async () => {
   if (!cap.recording && attempt === cap.attempt) showCaptureResult(bestNote());
 });
 
+const OUTCOME_ICON = { success: '✓', progress: '↗', fail: '✕', silent: '…' };
+
 function finishChallenge(notes) {
   const { target } = cap;
-  const r = judgeAttempt(cap.kind, notes, bestNote(), target);
+  const before = bestNote();
+  const r = judgeAttempt(cap.kind, notes, before, target);
   if (r.improved) {
     if (cap.kind === 'low') state.low = r.value; else state.high = r.value;
     state.dirty = true;
   }
-  // Conseguiu: sugere a próxima. Não conseguiu: mantém a mesma nota para tentar de novo.
-  cap.suggestion = r.reached ? null : target;
+  const kind = r.attempt == null ? 'silent' : r.reached ? 'success' : r.improved ? 'progress' : 'fail';
+  cap.outcome = { kind, target, attempt: r.attempt, improved: r.improved };
+  cap.history.push({ target, kind });
+  // Conseguiu: já sugere a próxima. Senão, mantém a mesma nota para tentar de novo.
+  cap.suggestion = kind === 'success' ? null : target;
+  if (kind === 'success') navigator.vibrate?.([40, 60, 40]);
+  showCaptureResult(bestNote());
+}
+
+/** Quadro colorido que diz o que aconteceu na última tentativa */
+function renderOutcome() {
+  const o = cap.outcome;
+  $('#ch-outcome').hidden = !o;
+  $('#cap-new').hidden = !o?.improved;
+  $('#tuner').dataset.outcome = o?.kind || '';
+  if (!o) return;
   const name = (m) => midiLabel(m).pt;
-  const message = r.attempt == null
-    ? 'Não ouvimos uma nota firme. Segure por pelo menos 1 segundo e tente de novo.'
-    : r.reached ? `Conseguiu! Você chegou em ${name(r.attempt)}. Quer tentar mais uma?`
-      : r.improved ? `Você avançou até ${name(r.attempt)}! Falta pouco para ${name(target)}.`
-        : `Desta vez saiu ${name(r.attempt)}. Sua melhor nota continua sendo ${name(bestNote())}.`;
-  showCaptureResult(bestNote(), message);
+  const side = cap.kind === 'low' ? 'grave' : 'aguda';
+  const best = name(bestNote());
+  const [title, text] = {
+    success: ['Conseguiu!', `Você cantou ${name(o.attempt)}. Agora ela é a sua nota mais ${side}.`],
+    progress: ['Quase lá!', `Você chegou em ${name(o.attempt)}, sua nova nota mais ${side}. Faltou meio tom para ${name(o.target)}.`],
+    fail: ['Não foi desta vez', `Saiu ${name(o.attempt)}, e a meta era ${name(o.target)}. Sua melhor nota continua sendo ${best}.`],
+    silent: ['Não ouvimos sua voz', 'Cante perto do microfone e segure a nota por pelo menos 1 segundo.'],
+  }[o.kind];
+  $('#ch-outcome').dataset.kind = o.kind;
+  $('#oc-icon').textContent = OUTCOME_ICON[o.kind];
+  $('#oc-title').textContent = title;
+  $('#oc-text').textContent = text;
 }
 
 async function startRecording(target = null) {
@@ -398,14 +433,16 @@ function finishRecording() {
   if (cap.kind === 'low') state.low = midi; else state.high = midi;
   state.dirty = true;
   cap.suggestion = null;
+  cap.outcome = null;
+  cap.history = [];
   showCaptureResult(midi);
 }
 
-function showCaptureResult(midi, message) {
+function showCaptureResult(midi) {
   cap.target = null;
   cap.result = Math.round(midi);
   const { pt, en } = midiLabel(midi);
-  $('#cap-result-label').textContent = COPY[cap.kind].label;
+  $('#cap-result-label').textContent = cap.outcome ? 'Sua melhor nota até agora' : COPY[cap.kind].label;
   $('#cap-result-note').textContent = `${pt} (${en})`;
   $('#tuner-note').textContent = pt;
   $('#cap-result').hidden = false;
@@ -418,11 +455,17 @@ function showCaptureResult(midi, message) {
     $('#cap-challenge').hidden = true;
   } else {
     $('#cap-next').disabled = false;
-    showChallenge(message);
+    showChallenge();
   }
+  renderOutcome();
+  // Depois de uma tentativa, as duas saídas ficam claras: tentar (destaque) ou seguir com a melhor nota
+  const trying = !!cap.outcome && !$('#cap-challenge').hidden;
+  $('#ch-try').className = trying ? 'btn primary big' : 'btn ghost';
+  $('#cap-next').className = trying ? 'btn ghost big' : 'btn primary big';
+  $('#cap-next').textContent = cap.outcome ? `Continuar com ${pt} →` : 'Continuar';
   drawTrace();
   $('#tuner-sub').textContent = 'Seu melhor até aqui';
-  $('#cap-result').scrollIntoView({ block: 'end' });
+  $('#cap-result').scrollIntoView({ block: cap.outcome ? 'start' : 'end' });
 }
 
 function showError(msg) {
