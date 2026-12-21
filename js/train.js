@@ -5,7 +5,8 @@ import { singAt, stopAll, getAudioContext } from './synth.js';
 import { prepare, scaleY, drawKeys, drawVoice, keepAwake } from './roll.js';
 import { store } from './store.js';
 import {
-  VOCALIZES, LEVELS, buildRoots, buildTimeline, eventAt, scoreNote, summarize, closeness, gradeOf, gradeText, isUnlocked, levelStars, spanOf,
+  VOCALIZES, LEVELS, buildRoots, buildTimeline, eventAt, phaseAt, scoreNote, strips, summarize, closeness, gradeOf, gradeText,
+  isUnlocked, levelStars, spanOf, segmentsOf, toleranceOf, targetAt, exceedsRange,
 } from './exercises.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -17,6 +18,7 @@ const DEFAULT_RANGE = {
   F: { low: noteToMidi('A3'), high: noteToMidi('E5') },
 };
 const GRADE_COLOR = { good: '#3fc6b0', near: '#ffb547', miss: '#ff4d6d' };
+const PENDING = 'rgba(124, 92, 255, 0.45)'; // parte da nota ainda não cantada
 const PX_PER_S = 85;
 const PLAYHEAD = 0.3;        // posição do "agora" na tela
 const INPUT_DELAY = 0.06;    // atraso típico do microfone + janela de análise
@@ -76,13 +78,18 @@ export function enterTrain(open) {
   }
 }
 
-/** Miniatura do desenho melódico */
+/** Miniatura do desenho melódico (barras paradas e glissandos inclinados) */
 function shape(v) {
-  const w = 72 / v.steps.length;
+  const segs = segmentsOf(v);
+  const w = 72 / segs.length;
   const span = spanOf(v) || 1;
-  return v.steps.map((s, i) => {
-    const y = spanOf(v) ? 25 - (s / span) * 20 : 14;
-    return `<rect x="${i * w + 1}" y="${y}" width="${w - 2}" height="5" rx="2.5"/>`;
+  const y = (s) => (spanOf(v) ? 25 - (s / span) * 20 : 14);
+  const shrink = v.gap ? w * 0.35 : 2; // staccato: notas mais curtas
+  return segs.map((s, i) => {
+    const x1 = i * w + 1;
+    const x2 = (i + 1) * w - shrink;
+    if (s.from === s.to) return `<rect x="${x1}" y="${y(s.from)}" width="${x2 - x1}" height="5" rx="2.5"/>`;
+    return `<polygon points="${x1},${y(s.from)} ${x2},${y(s.to)} ${x2},${y(s.to) + 5} ${x1},${y(s.from) + 5}"/>`;
   }).join('');
 }
 
@@ -124,8 +131,10 @@ function updateSetup() {
     : 'O app canta o trecho, fica em silêncio e você repete.';
   const { roots, total } = plan();
   const top = Math.max(...roots) + spanOf(current);
+  const tight = exceedsRange(current, store.get().profile)
+    ? ' · Este vocalize vai além da sua extensão medida: cante até onde for confortável.' : '';
   $('#ex-info').textContent =
-    `${roots.length} ${roots.length === 1 ? 'repetição' : 'repetições'} · ${clock(total)} · de ${midiLabel(Math.min(...roots)).pt} a ${midiLabel(top).pt}`;
+    `${roots.length} ${roots.length === 1 ? 'repetição' : 'repetições'} · ${clock(total)} · de ${midiLabel(Math.min(...roots)).pt} a ${midiLabel(top).pt}${tight}`;
 }
 
 $$('#ex-setup [data-mode]').forEach((b) => b.addEventListener('click', () => {
@@ -146,13 +155,11 @@ async function start() {
   const p = plan();
   const ctx = getAudioContext();
   const next = {
-    ...p, vocalize: current, tolerance: LEVELS[current.level].tolerance,
+    ...p, vocalize: current, tolerance: toleranceOf(current),
     t0: null, frames: [], smooth: smoother(0.05), results: new Map(), scheduled: 0, center: null, release: () => {},
   };
   try {
-    // A vibração de lábios faz a altura oscilar: aceita leituras menos limpas
-    const options = current.id === 'labios' ? { threshold: 0.3 } : undefined;
-    if (!(await mic.start(onFrame, options))) return;
+    if (!(await mic.start(onFrame, current.pitch))) return;
     await ctx.resume();
   } catch (err) {
     showStage('setup');
@@ -182,7 +189,7 @@ function onFrame({ freq }) {
   // Agenda os sons pouco antes da hora, em vez de criar tudo de uma vez
   while (run.scheduled < run.events.length && run.events[run.scheduled].start < t + 0.6) {
     const e = run.events[run.scheduled++];
-    if (e.audible) singAt(e.midi, Math.max(ctx.currentTime, run.t0 + e.start), e.dur);
+    if (e.audible) singAt(e.midi, Math.max(ctx.currentTime, run.t0 + e.start), e.dur, e.midiEnd);
   }
 
   // Com fone, a pessoa canta com o que ouve, que chega atrasado
@@ -196,6 +203,7 @@ function onFrame({ freq }) {
   for (const e of run.events) {
     if (e.type === 'sing' && !run.results.has(e.id) && heard >= e.start + e.dur) {
       const result = scoreNote(e, run.frames, run.tolerance);
+      result.parts = merge(strips(e, run.frames, run.tolerance)); // guarda o desenho da barra
       run.results.set(e.id, result);
       showNoteScore(result);
     }
@@ -207,8 +215,19 @@ function onFrame({ freq }) {
   if (t >= run.total) finish();
 }
 
+/** Junta trechos vizinhos de mesma cor, para guardar e desenhar menos */
+function merge(parts) {
+  const out = [];
+  for (const p of parts) {
+    const last = out.at(-1);
+    if (last && last.grade === p.grade && p.from - last.to < 0.05) last.to = p.to;
+    else out.push({ from: p.from, to: p.to, grade: p.grade });
+  }
+  return out;
+}
+
 /** Comentário da nota que acabou de ser cantada + média até aqui */
-function showNoteScore({ score, cents, grade }) {
+function showNoteScore({ score, cents, grade, hold }) {
   const side = cents < 0 ? 'baixo' : 'alto';
   const text = cents == null ? 'Sem voz'
     : score >= 0.95 ? 'Perfeito!'
@@ -216,7 +235,7 @@ function showNoteScore({ score, cents, grade }) {
         : grade === 'good' ? `Bom, um pouco ${side}`
           : grade === 'near' ? `Quase, ${side}`
             : `Muito ${side}`;
-  $('#ex-live').textContent = `${gradeText(score)} · ${text}`;
+  $('#ex-live').textContent = cents == null ? `${gradeText(score)} · ${text}` : `${gradeText(score)} · ${text} · afinado ${Math.round(hold * 100)}% do tempo`;
   $('#ex-live').dataset.grade = grade;
   const all = [...run.results.values()];
   $('#ex-average').textContent = gradeText(all.reduce((s, r) => s + r.score, 0) / all.length);
@@ -244,10 +263,14 @@ function drawExercise(t, midi) {
     const left = x(e.start) + 1;
     const right = x(e.start + e.dur) - 1;
     if (right < 0 || left > w) continue;
-    const top = y(e.midi) - bar / 2;
+    const y1 = y(e.midi);
+    const y2 = y(e.midiEnd ?? e.midi);
     const result = run.results.get(e.id);
+    // Contorno da barra: retângulo, ou inclinada no glissando
     g.beginPath();
-    if (g.roundRect) g.roundRect(left, top, right - left, bar, 4); else g.rect(left, top, right - left, bar);
+    if (y1 === y2 && g.roundRect) g.roundRect(left, y1 - bar / 2, right - left, bar, 4);
+    else { g.moveTo(left, y1 - bar / 2); g.lineTo(right, y2 - bar / 2); g.lineTo(right, y2 + bar / 2); g.lineTo(left, y1 + bar / 2); g.closePath(); }
+
     if (e.type === 'listen') {
       g.strokeStyle = 'rgba(255,255,255,0.4)';
       g.lineWidth = 1.5;
@@ -255,12 +278,22 @@ function drawExercise(t, midi) {
       g.stroke();
       g.setLineDash([]);
     } else {
-      g.fillStyle = result ? GRADE_COLOR[result.grade] : '#7c5cff';
-      g.fill();
+      // A barra vai sendo pintada conforme a pessoa segura a nota: verde afinado, amarelo perto, vermelho fora
+      g.save();
+      g.clip();
+      g.fillStyle = PENDING;
+      g.fillRect(left, 0, right - left, h);
+      const parts = result ? result.parts : t > e.start ? merge(strips(e, run.frames, run.tolerance, t)) : [];
+      for (const p of parts) {
+        g.fillStyle = p.grade ? GRADE_COLOR[p.grade] : 'rgba(18,15,28,0.65)';
+        g.fillRect(x(p.from), 0, x(p.to) - x(p.from) + 0.5, h);
+      }
+      g.restore();
     }
     if (right - left > 26) {
+      const label = result ? gradeText(result.score) : y1 === y2 ? midiLabel(e.midi).pt : `${midiLabel(e.midi).pt}→${midiLabel(e.midiEnd).pt}`;
       g.fillStyle = result ? '#120f1c' : '#fff';
-      g.fillText(result ? gradeText(result.score) : midiLabel(e.midi).pt, (left + right) / 2, y(e.midi));
+      g.fillText(label, (left + right) / 2, (y1 + y2) / 2);
     }
   }
 
@@ -269,7 +302,7 @@ function drawExercise(t, midi) {
   drawVoice(g, run.frames, x, y);
   // Ponto no "agora", com a cor da proximidade neste instante
   if (midi != null && now?.type === 'sing') {
-    g.fillStyle = GRADE_COLOR[gradeOf(closeness((midi - now.midi) * 100, run.tolerance))];
+    g.fillStyle = GRADE_COLOR[gradeOf(closeness((midi - targetAt(now, t)) * 100, run.tolerance))];
     g.strokeStyle = '#fff';
     g.lineWidth = 2;
     g.beginPath();
@@ -278,11 +311,11 @@ function drawExercise(t, midi) {
     g.stroke();
   }
 
-  const phase = now ? now.type : 'rest';
+  const phase = phaseAt(run.events, t);
   const el = $('#ex-phase');
   const text = { listen: 'Ouça', sing: `Cante “${run.vocalize.syllable}”`, rest: 'Respire' }[phase];
   if (el.textContent !== text) { el.textContent = text; el.dataset.phase = phase; }
-  $('#ex-target').textContent = midiLabel((now || ahead).midi).pt;
+  $('#ex-target').textContent = midiLabel(now ? targetAt(now, t) : ahead.midi).pt;
   $('#ex-voice').textContent = midi == null ? '—' : midiLabel(midi).pt;
   $('#ex-count').textContent = `Repetição ${ahead.key + 1} de ${run.roots.length}`;
   $('#ex-progress').style.width = `${Math.min(100, (t / run.total) * 100)}%`;
@@ -310,16 +343,17 @@ function finish() {
   showStage('done');
 }
 
-function feedback({ score, stars, tendency }, silent, record) {
+function feedback({ score, stars, tendency, hold }, silent, record) {
   if (silent) return 'Não ouvimos sua voz. Confira o microfone e cante mais perto do aparelho. Esta tentativa não foi guardada.';
-  const parts = [];
+  const parts = [`Você segurou as notas afinado em ${Math.round(hold * 100)}% do tempo.`];
+  if (hold < 0.5) parts.push('Sustente cada nota até o fim da barra, sem deixar a voz cair ou escorregar.');
   if (record && score > record) parts.push('Seu melhor resultado neste vocalize!');
   if (tendency != null && Math.abs(tendency) >= 12) {
     parts.push(tendency < 0
       ? 'Você tende a cantar um pouco abaixo da nota. Pense nela um pouquinho mais alta e mantenha o apoio do ar.'
       : 'Você tende a cantar um pouco acima da nota. Relaxe e use menos força.');
   }
-  if (!parts.length) {
+  if (parts.length === 1) {
     parts.push(['Ouça com calma antes de cantar e tente de novo.', 'Bom começo. Repita prestando atenção no início de cada nota.',
       'Muito bem! Falta pouco para as 3 estrelas.', 'Excelente afinação!'][stars]);
   }

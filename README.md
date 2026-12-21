@@ -10,6 +10,7 @@ App web e mobile (PWA) para quem quer **descobrir a própria voz**.
    - **M:** Contralto (Fá3–Fá5), Mezzo-soprano (Lá3–Lá5), Soprano (Dó4–Dó6)
 3. Canta a **nota mais grave**. Antes, pode ouvir uma escala de referência descendo.
 4. Canta a **nota mais aguda**, com uma referência subindo.
+   A nota só vale se a pessoa **segurar firme por 1 segundo** (±50 cents): um medidor enche enquanto ela sustenta e fica verde quando a nota é registrada. Notas só "esbarradas" não contam.
    Depois de cada gravação, o app sugere uma nota **meio tom além** e a pessoa tenta alcançar. Se conseguir, vem a próxima. Uma tentativa que falha não piora o resultado.
 5. Vê o resultado: o tipo de voz mais provável, a extensão medida, a comparação com cada tipo e a porcentagem de compatibilidade.
 
@@ -17,9 +18,16 @@ Durante a gravação o app mostra a nota em tempo real (nome em português + not
 
 ## Treino
 
-- **Treinar:** vocalizes guiados em dois níveis. As notas alvo passam na tela com a linha da voz por cima, e cada repetição sobe meio tom dentro da extensão medida no teste.
+- **Treinar:** vocalizes guiados em quatro níveis. As notas alvo passam na tela com a linha da voz por cima, e cada repetição sobe meio tom dentro da extensão medida no teste.
   - **Sem fone:** o app canta o trecho, fica em silêncio e a pessoa repete.
   - **Com fone:** o app canta junto.
+
+| Nível | Tolerância | Vocalizes | Abre com |
+|---|---|---|---|
+| 1 · Primeiros passos | 50 cents | Nota sustentada, Três notas, Vibração de lábios | — |
+| 2 · Base | 35 cents | Escala de 5 notas, Arpejo | 4 ★ no nível 1 |
+| 3 · Extensão | 25 cents | Arpejo de oitava, Escala de 9 notas, Sirene (glissando, 40 cents) | 4 ★ no nível 2 |
+| 4 · Desafio | 15 cents | Saltos de 5ª e 8ª, Escala cromática, Staccato | 6 ★ no nível 3 |
 - **Afinador:** mostra a nota cantada em tempo real, com nota alvo opcional.
 - **Progresso:** dias seguidos, evolução da extensão e notas por vocalize, guardados só no aparelho (`localStorage`).
 
@@ -30,10 +38,14 @@ Cada nota cantada vale pela **proximidade** com a nota do vocalize, medida em ce
 | Distância | Nota |
 |---|---|
 | até 10 cents | 10 |
-| no limite da tolerância do nível (50 no nível 1, 35 no nível 2) | 6 |
+| no limite da tolerância do nível | 6 |
 | o dobro da tolerância ou mais | 0 |
 
-Entre esses pontos a nota cai aos poucos. O início de cada nota não conta, e ficar em silêncio desconta. A nota final é a média: a partir de 5 vale 1 estrela, 7 vale 2 e 8,5 vale 3. O nível 2 abre com 4 estrelas no nível 1.
+Entre esses pontos a nota cai aos poucos. O que conta é o **tempo segurando a nota**: cada instante vale pela proximidade, e silêncio, nota errada ou voz escorregando valem zero. Bater a nota de passagem não basta. Segurar afinado em 85% da duração já vale a nota cheia, o que perdoa o ataque e a respiração. O início de cada nota não conta. Na sirene, a nota alvo desliza junto com a linha.
+
+Durante o exercício, cada barra é pintada em tempo real (verde afinado, amarelo perto, vermelho fora) e o resultado mostra a porcentagem do tempo em que a pessoa ficou afinada.
+
+A nota final é a média: a partir de 5 vale 1 estrela, 7 vale 2 e 8,5 vale 3.
 
 ## Rodando
 
@@ -59,6 +71,7 @@ No celular, use "Adicionar à tela inicial" para instalar como app.
 | `js/pitch.js` | Detecção de altura (algoritmo YIN) e acesso ao microfone |
 | `js/train.js` | Lista de vocalizes e o exercício guiado |
 | `js/exercises.js` | Catálogo, transposição e pontuação (funções puras) |
+| `js/hold.js` | Detecta notas sustentadas por 1 segundo no teste de voz |
 | `js/tuner.js` | Afinador |
 | `js/progress.js`, `js/store.js` | Tela de progresso e dados no aparelho |
 | `js/roll.js` | Desenho do teclado e da linha da voz |

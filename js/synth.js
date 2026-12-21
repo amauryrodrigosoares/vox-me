@@ -36,10 +36,12 @@ const FORMANTS = [
   [2440, 0.3, 10],
 ];
 
-function sing(c, dest, freq, t, dur) {
+function sing(c, dest, freq, t, dur, freqEnd = freq) {
   const osc = c.createOscillator();
   osc.type = 'sawtooth';
-  osc.frequency.value = freq;
+  osc.frequency.setValueAtTime(freq, t);
+  // Glissando: desliza de forma contínua (exponencial = igual em semitons)
+  if (freqEnd !== freq) osc.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
 
   // Vibrato que entra aos poucos, como num cantor
   const lfo = c.createOscillator();
@@ -83,9 +85,9 @@ function sing(c, dest, freq, t, dur) {
   osc.onended = () => { active = active.filter((n) => n !== osc && n !== lfo); };
 }
 
-/** Agenda uma nota para o instante `when` do relógio do AudioContext. */
-export function singAt(midi, when, dur) {
-  sing(getAudioContext(), getOutput(), midiToFreq(midi), when, dur);
+/** Agenda uma nota (ou um glissando até midiEnd) para o instante `when` do AudioContext. */
+export function singAt(midi, when, dur, midiEnd = midi) {
+  sing(getAudioContext(), getOutput(), midiToFreq(midi), when, dur, midiToFreq(midiEnd));
 }
 
 export function stopAll() {

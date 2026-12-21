@@ -102,6 +102,7 @@ export class Microphone {
     const buf = new Float32Array(this.analyser.fftSize);
 
     const tick = (now) => {
+      if (session !== this.session) return; // quadro atrasado depois de um stop()
       // Agenda antes de onFrame, para que um stop() lá dentro cancele o próximo quadro
       this.raf = requestAnimationFrame(tick);
       this.analyser.getFloatTimeDomainData(buf);

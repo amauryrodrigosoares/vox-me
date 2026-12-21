@@ -1,8 +1,9 @@
-import { midiLabel, freqToMidi, centsOff, intervalText, median } from './notes.js';
+import { midiLabel, freqToMidi, centsOff, intervalText, median, smoother } from './notes.js';
 import { Microphone, detectPitch } from './pitch.js';
 import { playSequence, stopAll } from './synth.js';
 import { VOICE_TYPES, CHART_RANGE, DETECT_RANGE, REFERENCE_SCALES, CHALLENGE_LIMIT, PITCH_OPTIONS, demoNotes, classify, judgeAttempt } from './voices.js';
 import { store } from './store.js';
+import { HoldDetector, HOLD_MS } from './hold.js';
 import { enterTuner, leaveTuner } from './tuner.js';
 import { enterTrain, enterExercise, leaveExercise } from './train.js';
 import { enterProgress } from './progress.js';
@@ -10,9 +11,7 @@ import { enterProgress } from './progress.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const RECORD_MS = 6000;      // duração máxima de cada gravação
-const MIN_HOLD_MS = 350;     // tempo mínimo segurando a nota para valer
-const SAME_NOTE = 0.7;       // tolerância (semitons) para considerar a mesma nota
+const RECORD_MS = 8000;      // duração máxima de cada gravação
 
 const state = { screen: 'intro', sex: null, low: null, high: null, history: [], testScreen: 'intro', gained: null };
 restoreTest();
@@ -214,12 +213,12 @@ const cap = {
 const COPY = {
   low: {
     title: 'Sua nota mais grave',
-    hint: 'Ouça a referência descendo e acompanhe. Depois grave: comece numa nota confortável e vá descendo devagar, segurando a última que sair limpa (sem chiado).',
+    hint: 'Ouça a referência descendo e acompanhe. Depois grave: comece numa nota confortável e vá descendo devagar. A nota só vale se você segurá-la firme por 1 segundo, limpa e sem chiado.',
     label: 'Sua nota mais grave',
   },
   high: {
     title: 'Sua nota mais aguda',
-    hint: 'Ouça a referência subindo. Depois grave: vá subindo devagar e segure a nota mais aguda que sair com conforto. Não precisa gritar nem forçar.',
+    hint: 'Ouça a referência subindo. Depois grave: vá subindo devagar. A nota só vale se você segurá-la firme por 1 segundo. Não precisa gritar nem forçar.',
     label: 'Sua nota mais aguda',
   },
 };
@@ -377,7 +376,7 @@ function renderOutcome() {
     success: ['Conseguiu!', `Você cantou ${name(o.attempt)}. Agora ela é a sua nota mais ${side}.`],
     progress: ['Quase lá!', `Você chegou em ${name(o.attempt)}, sua nova nota mais ${side}. Faltou meio tom para ${name(o.target)}.`],
     fail: ['Não foi desta vez', `Saiu ${name(o.attempt)}, e a meta era ${name(o.target)}. Sua melhor nota continua sendo ${best}.`],
-    silent: ['Não ouvimos sua voz', 'Cante perto do microfone e segure a nota por pelo menos 1 segundo.'],
+    silent: ['Não deu para registrar', 'Nenhuma nota foi segurada por 1 segundo. Sustente até o medidor ficar verde.'],
   }[o.kind];
   $('#ch-outcome').dataset.kind = o.kind;
   $('#oc-icon').textContent = OUTCOME_ICON[o.kind];
@@ -389,9 +388,8 @@ async function startRecording(target = null) {
   stopAll();
   cap.target = target;
   $('#cap-error').hidden = true;
-  cap.segments = [];
-  cap.current = null;
-  cap.recent = [];
+  cap.hold = new HoldDetector();
+  cap.smooth = smoother(0.08);
   cap.trace = [];
   cap.result = null;
   $('#cap-result').hidden = true;
@@ -407,6 +405,7 @@ async function startRecording(target = null) {
   $('#cap-record-label').textContent = 'Parar';
   $('#tuner-sub').textContent = target == null ? 'Ouvindo…' : `Sua vez: tente ${midiLabel(target).pt}`;
   cap.timer = setTimeout(finishRecording, RECORD_MS);
+  showHold(null);
 }
 
 function stopRecording() {
@@ -417,17 +416,17 @@ function stopRecording() {
   $('#cap-record').classList.remove('on');
   $('#cap-record-label').textContent = 'Gravar';
   $('#cap-record').style.setProperty('--p', 0);
+  $('#hold').hidden = true;
 }
 
 function finishRecording() {
   if (!cap.recording) return;
-  closeSegment();
+  const notes = cap.hold.finish();
   stopRecording();
-  const notes = cap.segments.map((s) => s.midi);
   if (cap.target != null) return finishChallenge(notes);
   if (!notes.length) {
     $('#tuner-sub').textContent = 'Não deu para ouvir uma nota firme';
-    return showError('Não consegui identificar uma nota sustentada. Chegue mais perto do microfone e segure a nota por pelo menos 1 segundo.');
+    return showError('Nenhuma nota foi segurada por 1 segundo. Chegue mais perto do microfone e sustente a nota firme até o medidor ficar verde.');
   }
   const midi = cap.kind === 'low' ? Math.min(...notes) : Math.max(...notes);
   if (cap.kind === 'low') state.low = midi; else state.high = midi;
@@ -474,10 +473,19 @@ function showError(msg) {
   el.hidden = false;
 }
 
-function closeSegment() {
-  const c = cap.current;
-  if (c && c.end - c.start >= MIN_HOLD_MS) cap.segments.push({ midi: median(c.values), start: c.start, end: c.end });
-  cap.current = null;
+/** Medidor de "segure a nota": enche até 1 s e fica verde quando a nota vale */
+function showHold(status) {
+  const box = $('#hold');
+  box.hidden = !cap.recording;
+  const held = status ? Math.min(status.held, HOLD_MS) : 0;
+  $('#hold-fill').style.width = `${(held / HOLD_MS) * 100}%`;
+  box.dataset.done = !!status?.done;
+  const seconds = (ms) => (ms / 1000).toFixed(1).replace('.', ',');
+  $('#hold-text').textContent = !status
+    ? `Segure a nota por ${seconds(HOLD_MS)} s para ela valer`
+    : status.done
+      ? `✓ ${midiLabel(status.midi).pt} registrada`
+      : `Segurando ${midiLabel(status.midi).pt}: ${seconds(held)} de ${seconds(HOLD_MS)} s`;
 }
 
 function onFrame({ freq, clarity, rms }, now) {
@@ -488,30 +496,16 @@ function onFrame({ freq, clarity, rms }, now) {
   const range = DETECT_RANGE[state.sex];
   let midi = freq ? freqToMidi(freq) : null;
   if (midi != null && (midi < range.min || midi > range.max || clarity < 0.8)) midi = null;
+  const smooth = cap.smooth(now / 1000, midi);
 
-  if (midi == null) {
-    closeSegment();
-    cap.recent = [];
-  } else {
-    // Suaviza o display com a mediana das últimas leituras
-    cap.recent.push(midi);
-    if (cap.recent.length > 5) cap.recent.shift();
-    const smooth = median(cap.recent);
+  if (smooth != null) {
     const { pt, en } = midiLabel(smooth);
     $('#tuner-note').textContent = pt;
     $('#tuner-sub').textContent = `${en} · ${freq.toFixed(0)} Hz`;
     $('#cents-mark').style.left = `${50 + centsOff(smooth)}%`;
-
-    const c = cap.current;
-    if (c && Math.abs(smooth - median(c.values)) < SAME_NOTE) {
-      c.values.push(smooth);
-      c.end = now;
-    } else {
-      closeSegment();
-      cap.current = { values: [smooth], start: now, end: now };
-    }
     cap.trace.push({ t: elapsed, midi: smooth });
   }
+  showHold(cap.hold.push(now, smooth));
   drawTrace();
 }
 

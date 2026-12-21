@@ -162,6 +162,11 @@ h3 { font-size: 16px; margin: 8px 0 0; }
 .tuner-sub { color: var(--muted); font-size: 14px; min-height: 21px; margin-top: 6px; }
 .cents { position: relative; height: 6px; margin: 12px auto 0; max-width: 240px; border-radius: 6px; background: linear-gradient(90deg, #ff4d6d55, #3fc6b0 50%, #ff4d6d55); }
 .cents-mark { position: absolute; top: -4px; width: 4px; height: 14px; margin-left: -2px; border-radius: 2px; background: #fff; left: 50%; transition: left 0.1s; }
+.hold { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.hold-bar { width: min(240px, 70%); height: 10px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); overflow: hidden; }
+.hold-bar div { height: 100%; width: 0; background: #ffb547; transition: width 0.08s linear; }
+.hold[data-done='true'] { color: #3fc6b0; }
+.hold[data-done='true'] .hold-bar div { background: #3fc6b0; }
 .pitch-canvas { width: 100%; height: 180px; border-radius: 14px; background: var(--bg-2); border: 1px solid var(--line); }
 .mic-level { height: 4px; background: var(--bg-2); border-radius: 4px; overflow: hidden; }
 .mic-level div { height: 100%; width: 0; background: linear-gradient(90deg, #3fc6b0, #ffd166, var(--rec)); transition: width 0.08s; }
