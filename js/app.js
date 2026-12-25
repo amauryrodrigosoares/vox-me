@@ -7,6 +7,7 @@ import { HoldDetector, HOLD_MS } from './hold.js';
 import { enterTuner, leaveTuner } from './tuner.js';
 import { enterTrain, enterExercise, leaveExercise } from './train.js';
 import { enterProgress } from './progress.js';
+import { enterAnalysis, leaveAnalysis } from './review.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -27,11 +28,12 @@ const mic = new Microphone();
 
 const ORDER = ['intro', 'sex', 'types', 'low', 'high', 'result'];
 
-const TAB_OF = { train: 'train', exercise: 'train', tuner: 'tuner', progress: 'progress' };
+const TAB_OF = { train: 'train', exercise: 'train', analysis: 'analysis', tuner: 'tuner', progress: 'progress' };
 
 function go(screen, { push = true } = {}) {
   if (state.screen === 'tuner') leaveTuner();
   if (state.screen === 'exercise') leaveExercise();
+  if (state.screen === 'analysis' && screen !== 'analysis') leaveAnalysis();
   stopAll();
   stopRecording();
   const inTest = ORDER.includes(screen);
@@ -62,6 +64,7 @@ function go(screen, { push = true } = {}) {
   if (screen === 'exercise' && !enterExercise()) return go('train', { push: false });
   if (screen === 'tuner') enterTuner();
   if (screen === 'progress') enterProgress();
+  if (screen === 'analysis') enterAnalysis(go);
   window.scrollTo(0, 0);
 }
 

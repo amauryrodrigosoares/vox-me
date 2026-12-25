@@ -28,6 +28,12 @@ let openExercise = () => {};
 let current = null;          // vocalize aberto
 let run = null;              // exercício em andamento
 
+/** Deixa um vocalize pronto para abrir na tela de exercício. false se ainda falta conhecer a extensão. */
+export function selectVocalize(id) {
+  current = VOCALIZES.find((v) => v.id === id);
+  return !!store.get().profile;
+}
+
 export const starsText = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 const starsHtml = (n) => `<span class="stars" role="img" aria-label="${n} de 3 estrelas">${starsText(n)}</span>`;
 

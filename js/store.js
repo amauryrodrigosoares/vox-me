@@ -9,6 +9,8 @@ const empty = () => ({
   days: [],        // dias com treino: 'AAAA-MM-DD'
   mode: 'echo',
   length: 'short',
+  analysisMode: 'acapella',
+  analyses: [],    // resumo de cada análise vocal (o áudio não é guardado)
 });
 
 let data = load();
@@ -43,6 +45,11 @@ export const store = {
     data.profile = { sex, low: test.low, high: test.high, estimated: false };
     save();
     return gained;
+  },
+
+  addAnalysis(entry, now = new Date()) {
+    data.analyses = [...data.analyses, { date: now.toISOString(), ...entry }].slice(-50);
+    save();
   },
 
   addResult(id, { score, stars }, now = new Date()) {

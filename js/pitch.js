@@ -18,34 +18,24 @@ export function detectPitch(buf, sampleRate, { minFreq = 60, maxFreq = 1100, thr
   const minLag = Math.max(2, Math.floor(sampleRate / maxFreq));
   const W = buf.length - maxLag;
 
-  // Função diferença
-  const d = new Float32Array(maxLag + 1);
-  for (let tau = 1; tau <= maxLag; tau++) {
-    let s = 0;
-    for (let j = 0; j < W; j++) {
-      const diff = buf[j] - buf[j + tau];
-      s += diff * diff;
-    }
-    d[tau] = s;
-  }
-
-  // Diferença normalizada pela média acumulada (CMNDF)
+  // Função diferença normalizada pela média acumulada (CMNDF), calculada só até
+  // passar do primeiro mínimo abaixo do limiar: é ele que dá o período da voz
   const cm = new Float32Array(maxLag + 1);
   cm[0] = 1;
   let running = 0;
-  for (let tau = 1; tau <= maxLag; tau++) {
-    running += d[tau];
-    cm[tau] = running ? (d[tau] * tau) / running : 1;
-  }
-
-  // Primeiro mínimo abaixo do limiar
   let tau = -1;
-  for (let t = minLag; t <= maxLag; t++) {
-    if (cm[t] < threshold) {
-      while (t + 1 <= maxLag && cm[t + 1] < cm[t]) t++;
-      tau = t;
-      break;
+  for (let t = 1; t <= maxLag; t++) {
+    let s = 0;
+    for (let j = 0; j < W; j++) {
+      const diff = buf[j] - buf[j + t];
+      s += diff * diff;
     }
+    running += s;
+    cm[t] = running ? (s * t) / running : 1;
+    if (tau >= 0) {
+      if (cm[t] >= cm[tau]) break;
+      tau = t;
+    } else if (t >= minLag && cm[t] < threshold) tau = t;
   }
   if (tau < 0) return { freq: null, clarity: 0, rms };
 
