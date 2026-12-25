@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, fitReference } from '../js/analysis.js';
+import { analyze } from '../js/analysis.js';
 import { coach, keyText } from '../js/coach.js';
 import { SR, random, sing, melody, rated } from './synthetic-voice.mjs';
 
 test('acha as notas certas e mede o desvio com precisão', () => {
   const errors = [0, 15, -30, 8, -12, 25, 0, -40];
-  const song = melody(24, (i) => ({ cents: errors[i % 8] }));
+  const song = melody(72, (i) => ({ cents: errors[i % 8] }));
   const a = analyze(sing(song), SR, { mode: 'backing' });
   const r = rated(a);
   assert.equal(r.length, song.length);
@@ -69,10 +69,4 @@ test('volume baixo e ruído moderado não atrapalham', () => {
   const a = analyze(sing(song, { level: 0.03, noise: 0.0015 }), SR, { mode: 'backing' });
   assert.equal(rated(a).length, 24);
   assert.ok(Math.abs(rated(a)[0].cents + 25) < 6);
-});
-
-test('referência: notas ao acaso não viram afinação própria', () => {
-  const rnd = random(11);
-  const points = Array.from({ length: 200 }, (_, i) => ({ t: i, midi: 50 + rnd() * 12, w: 1 }));
-  assert.deepEqual([fitReference(points, 200).offset, fitReference(points, 200).slope], [0, 0]);
 });

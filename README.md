@@ -28,7 +28,7 @@ Durante a gravação o app mostra a nota em tempo real (nome em português + not
 | 2 · Base | 35 cents | Escala de 5 notas, Arpejo | 4 ★ no nível 1 |
 | 3 · Extensão | 25 cents | Arpejo de oitava, Escala de 9 notas, Sirene (glissando, 40 cents) | 4 ★ no nível 2 |
 | 4 · Desafio | 15 cents | Saltos de 5ª e 8ª, Escala cromática, Staccato | 6 ★ no nível 3 |
-- **Análise:** a pessoa envia ou grava uma música só com a voz e recebe um relatório de afinação (veja abaixo).
+- **Análise:** a pessoa envia ou grava uma música só com a voz e recebe um relatório de afinação, com uma base musical no fone ou à capela (veja abaixo).
 - **Afinador:** mostra a nota cantada em tempo real, com nota alvo opcional.
 - **Progresso:** dias seguidos, evolução da extensão e notas por vocalize, guardados só no aparelho (`localStorage`).
 
@@ -54,14 +54,14 @@ O áudio (até 8 minutos) é analisado no próprio aparelho, num Web Worker, e n
 
 1. **Altura:** YIN a cada 10 ms, com limiar relativo ao volume da gravação e correção de saltos de oitava.
 2. **Notas:** Viterbi sobre os semitons, em que trocar de nota tem um custo. Assim o vibrato não divide a nota.
-3. **Referência:** à capela, a afinação própria da pessoa e a deriva ao longo da música. Com base no fone, o diapasão (Lá = 440 Hz).
-4. **Tom:** Krumhansl-Schmuckler. Ajuda a escolher a nota pretendida quando a voz fica entre duas.
-5. **Avaliação:** centro de cada nota em cents (até 20 afinado, até 35 um pouco fora), oscilação, queda no final e entrada por baixo. Portamento não é avaliado e vibrato não desconta.
+3. **Referência com base:** a pessoa escolhe a base, o app toca no fone e grava a voz no mesmo relógio. A afinação, o tom (inclusive modulações) e os acordes vêm da base. Se ela vazar no microfone, o app avisa.
+4. **Referência à capela:** um Viterbi acha a escala e a afinação própria da pessoa, que pode andar um pouco entre as frases. Se o resultado não for claramente melhor que a sorte, o app diz que não deu para avaliar.
+5. **Avaliação:** centro de cada nota em cents (até 25 afinado, até 45 um pouco fora), oscilação, queda no final e entrada por baixo. Portamento não é avaliado e vibrato não desconta.
 6. **Orientação:** padrões que se repetem, trechos para rever com áudio e o vocalize indicado.
 
-A nota geral parte do erro médio e desconta o tempo fora da nota e as notas longas instáveis. A escala considera que notas ao acaso já erram só 25 cents em média.
+**Desconto da sorte:** sempre existe uma nota por perto, então cantar ao acaso também "acerta". O app embaralha as alturas da própria gravação 24 vezes, passa tudo pela mesma avaliação e só dá pontos pelo que ficou acima disso. Uma nota no lugar no meio de um trecho perdido também não conta como afinada. A calibração usa cantores simulados de vários níveis (`tests/realistic-singer.mjs`).
 
-**Limite:** sem a melodia original, cada nota é comparada com a mais próxima. Uma nota errada, mas afinada, não é percebida.
+**Limite:** o app não conhece a melodia. Uma nota trocada por outra que combina com o tom ou com o acorde não é percebida.
 
 ## Rodando
 
@@ -88,6 +88,9 @@ No celular, use "Adicionar à tela inicial" para instalar como app.
 | `js/train.js` | Lista de vocalizes e o exercício guiado |
 | `js/exercises.js` | Catálogo, transposição e pontuação (funções puras) |
 | `js/analysis.js` | Análise vocal: altura, notas, referência, tom e medidas (funções puras) |
+| `js/reference.js`, `js/scale.js` | Com o que comparar cada nota, escalas e desconto da sorte (funções puras) |
+| `js/backing.js` | Afinação, tom e acordes da base, e vazamento no microfone (funções puras) |
+| `js/recorder-worklet.js` | Grava a voz no mesmo relógio da base |
 | `js/analysis-worker.js` | Roda a análise fora da tela |
 | `js/coach.js` | Padrões, trechos para rever e recomendações (funções puras) |
 | `js/review.js` | Tela da análise: envio, gravação, mapa e relatório |

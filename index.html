@@ -233,7 +233,7 @@
     <section class="screen" data-screen="analysis" hidden>
       <div id="an-setup" class="stack">
         <h2>Análise vocal</h2>
-        <p class="lead">Envie ou grave você cantando uma música. Mostramos onde a afinação está boa, onde escapa e o que treinar.</p>
+        <p class="lead">Cante uma música e veja onde a afinação está boa, onde escapa e o que treinar.</p>
         <div class="error" id="an-error" role="alert" hidden>
           <span id="an-error-text"></span>
           <button class="btn ghost small" id="an-force" hidden>Ver a análise mesmo assim</button>
@@ -241,17 +241,21 @@
         <label class="field"><span>Nome da música (opcional)</span>
           <input id="an-name" type="text" maxlength="60" autocomplete="off" placeholder="Use o mesmo nome para comparar depois"></label>
         <div class="segmented" role="group" aria-label="Como você cantou">
+          <button data-reference="backing">Com base</button>
           <button data-reference="acapella">À capela</button>
-          <button data-reference="backing">Com base no fone</button>
         </div>
         <p class="note" id="an-mode-note"></p>
-        <label class="btn primary big file"><input id="an-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus,.aac,.flac">Escolher um áudio</label>
-        <button class="btn ghost big" id="an-record-start"><span class="rec-dot"></span>Gravar agora</button>
+        <div class="card base-card" id="an-base">
+          <div><b id="an-base-name"></b><p class="note" id="an-base-info"></p></div>
+          <label class="btn ghost file"><input id="an-base-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus,.aac,.flac"><span id="an-base-pick"></span></label>
+        </div>
+        <button class="btn primary big" id="an-record-start"><span class="rec-dot"></span><span id="an-record-label"></span></button>
+        <label class="btn ghost big file"><input id="an-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus,.aac,.flac">Enviar voz já gravada</label>
         <div class="card stack tips">
           <b>Para uma análise confiável</b>
           <ul>
             <li>Só a sua voz, sem instrumental e sem outras pessoas cantando.</li>
-            <li>Se usar uma base, ouça no fone para ela não vazar.</li>
+            <li>Com base, use fone de ouvido, de preferência com fio. Sem fone, a base entra no microfone.</li>
             <li>Lugar silencioso, com pouco eco. Sem efeitos nem correção de afinação.</li>
           </ul>
         </div>
@@ -266,7 +270,8 @@
         <h2>Gravando</h2>
         <div class="an-time" id="an-time" role="timer">0:00</div>
         <div class="an-level" aria-hidden="true"><div id="an-level"></div></div>
-        <p class="note">Cante normalmente. A barra deve se mover bastante sem encostar no fim.</p>
+        <p class="note" id="an-record-note"></p>
+        <p class="note">A barra deve se mover bastante sem encostar no fim.</p>
         <button class="btn primary big" id="an-record-stop">Parar e analisar</button>
         <button class="btn text" id="an-record-cancel">Descartar</button>
       </div>
@@ -291,7 +296,7 @@
           <div data-grade="miss"><dt>Fora da nota</dt><dd id="rp-miss"></dd></div>
         </dl>
         <div class="card stats">
-          <div><span>Tom provável</span><strong id="rp-key"></strong></div>
+          <div><span id="rp-key-label"></span><strong id="rp-key"></strong></div>
           <div><span>Notas usadas</span><strong id="rp-range"></strong></div>
           <div><span>Erro médio</span><strong id="rp-error"></strong></div>
         </div>
@@ -301,6 +306,11 @@
         <canvas id="rp-overview" class="rp-overview" role="slider" tabindex="0" aria-label="Posição na música" aria-valuemin="0"></canvas>
         <canvas id="rp-detail" class="pitch-canvas rp-detail" aria-label="Notas cantadas e a linha da sua voz"></canvas>
         <div class="row between"><button class="btn primary" id="rp-play">▶ Ouvir</button><span class="rp-clock" id="rp-clock"></span></div>
+        <div class="sync" id="rp-sync" hidden>
+          <label><input type="checkbox" id="rp-with-base" checked>Ouvir com a base</label>
+          <button class="btn ghost small" id="rp-late">Minha voz está atrasada</button>
+          <button class="btn ghost small" id="rp-early">Minha voz está adiantada</button>
+        </div>
         <p class="note" id="rp-note" aria-live="polite"></p>
 
         <h3>Trechos para rever</h3>
@@ -327,8 +337,9 @@
         </details>
         <details class="card">
           <summary>Como ler esta análise</summary>
-          <p class="note">Cent é um centésimo de semitom. Até 20 cents a nota soa afinada; acima de 35 a maioria das pessoas percebe. Vibrato e passagens deslizando entre notas não contam como erro.</p>
-          <p class="note">Sem a melodia original, comparamos cada nota com a mais próxima. Se você cantou uma nota diferente da música, mas afinada, ela aparece em verde. Interpretação, dicção e timbre também não são avaliados.</p>
+          <p class="note">Cent é um centésimo de semitom. Até 25 cents a nota soa afinada; acima de 45 ela já soa fora. Vibrato e passagens deslizando entre notas não contam como erro.</p>
+          <p class="note">A nota geral desconta os acertos por sorte: cantando ao acaso, sempre se passa perto de alguma nota. Por isso, uma nota no lugar certo no meio de um trecho perdido não conta como afinada.</p>
+          <p class="note">Não conhecemos a melodia, só o tom e os acordes da base. Se você trocou uma nota por outra que combina com a base, ela aparece em verde. Interpretação, dicção e timbre também não são avaliados.</p>
         </details>
         <button class="btn primary big" id="rp-new">Analisar outro áudio</button>
       </div>

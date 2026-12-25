@@ -9,7 +9,7 @@ test('percebe o tom caindo ao longo da música', () => {
   assert.ok(Math.abs(a.reference.drift + 90) < 20, `deriva ${a.reference.drift}`);
   assert.ok(a.summary.error < 8, `erro ${a.summary.error}`);
   assert.equal(coach(a).patterns[0].id, 'drift');
-  assert.equal(analyze(sing(melody(72)), SR).reference.slope, 0, 'sem queda não inventa');
+  assert.ok(Math.abs(analyze(sing(melody(72)), SR).reference.drift) < 10, 'sem queda não inventa');
 });
 
 test('reconhece cada padrão, sem inventar os outros', () => {
@@ -38,8 +38,8 @@ test('a nota geral separa afinado de aleatório', () => {
   assert.ok(great > 9, `ótimo ${great}`);
   assert.ok(ok > 5.5 && ok < 9, `médio ${ok}`);
   assert.ok(bad < 4, `aleatório ${bad}`);
-  assert.equal(overallScore(5, 0), 10);
-  assert.equal(overallScore(60, 1, 1), 0);
+  assert.equal(overallScore(1), 10);
+  assert.equal(overallScore(0, 1), 0);
 });
 
 test('erros misturados: relatório aponta as causas certas', () => {

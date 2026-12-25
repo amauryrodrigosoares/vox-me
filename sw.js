@@ -1,5 +1,5 @@
 // Service worker: deixa o app funcionando offline depois da primeira visita.
-const CACHE = 'voxme-v6';
+const CACHE = 'voxme-v7';
 const ASSETS = [
   './',
   'index.html',
@@ -8,14 +8,18 @@ const ASSETS = [
   'js/analysis-worker.js',
   'js/analysis.js',
   'js/app.js',
+  'js/backing.js',
   'js/coach.js',
   'js/exercises.js',
   'js/hold.js',
   'js/notes.js',
   'js/pitch.js',
   'js/progress.js',
+  'js/recorder-worklet.js',
+  'js/reference.js',
   'js/review.js',
   'js/roll.js',
+  'js/scale.js',
   'js/store.js',
   'js/synth.js',
   'js/train.js',

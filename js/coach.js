@@ -32,6 +32,18 @@ export function findPatterns(analysis) {
   const add = (p) => out.push(p);
   if (notes.length < 8) return out;
 
+  // Quase tudo fora do lugar: detalhes não ajudam, e os padrões seriam coincidência
+  // (cantar tudo para o mesmo lado é outro problema, explicado adiante)
+  const oneSided = analysis.mode === 'backing' && Math.abs(analysis.summary.bias) >= 20;
+  if (analysis.summary.skill < 0.2 && !oneSided) {
+    add({
+      id: 'lost', title: 'A voz ainda não encaixa no tom', weight: 1, train: ['sustentada', 'tres-notas'],
+      text: 'A maior parte das notas ficou longe das notas da música. Neste ponto, vale mais firmar a base do que corrigir trechos.',
+      advice: 'Ouça um verso, cante só ele devagar e confira se a sua voz se mistura com a música. Comece com poucas notas e aumente aos poucos.',
+    });
+    return out;
+  }
+
   // Regiões da voz: terço de cima e terço de baixo da extensão usada na música
   const { low, high } = analysis.summary;
   const blamed = new Set(); // notas já explicadas pela região da voz
@@ -106,7 +118,7 @@ export function findPatterns(analysis) {
   }
 
   const { drift } = analysis.reference;
-  if (Math.abs(drift) >= 25) {
+  if (analysis.mode === 'acapella' && Math.abs(drift) >= 40) {
     add({
       id: 'drift', title: drift < 0 ? 'O tom foi caindo' : 'O tom foi subindo', weight: Math.abs(drift) / 3, train: ['escala-5', 'tres-notas'],
       text: `Do começo ao fim, sua referência ${drift < 0 ? 'desceu' : 'subiu'} cerca de ${round(Math.abs(drift))} cents (100 cents são meio tom). É comum à capela, e cada nota foi avaliada já com esse ajuste.`,
@@ -117,8 +129,8 @@ export function findPatterns(analysis) {
   if (analysis.mode === 'backing' && Math.abs(b) >= 12) {
     add({
       id: 'bias', title: `Você canta um pouco ${sideOf(b)} da base`, weight: Math.abs(b), train: ['sustentada', 'tres-notas'],
-      text: `Na média, suas notas ficaram ${round(Math.abs(b))} cents ${sideOf(b)} da afinação padrão (Lá = 440 Hz).`,
-      advice: 'Confira se você ouve bem a base: tirar um lado do fone ajuda a escutar a própria voz. Algumas gravações usam outra afinação, então compare com o seu ouvido.',
+      text: `Na média, suas notas ficaram ${round(Math.abs(b))} cents ${sideOf(b)} da afinação da base.`,
+      advice: 'Confira se você ouve bem a base: tirar um lado do fone ajuda a escutar a própria voz.',
     });
   }
   return out.sort((x, y) => y.weight - x.weight);

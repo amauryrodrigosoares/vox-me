@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { analyze } from '../js/analysis.js';
+import { analyzeBacking, leakage } from '../js/backing.js';
+import { coach, keyText } from '../js/coach.js';
+import { SR, random } from './synthetic-voice.mjs';
+import { singer, band } from './realistic-singer.mjs';
+
+const TUNING = -0.27;
+const seconds = 45;
+const base = band({ seconds, tuning: TUNING });
+const backing = analyzeBacking(base, SR);
+const sung = (options) => singer({ seconds, tuning: TUNING, wander: 0, ...options }).samples;
+
+test('base: acha a afinação e o tom', () => {
+  assert.ok(Math.abs(backing.tuning - TUNING) < 0.04, `afinação ${backing.tuning}`);
+  assert.equal(keyText(backing.key), 'Ré maior');
+  assert.ok(backing.tonal);
+});
+
+test('base: acompanha a música que sobe de tom', () => {
+  const up = analyzeBacking(band({ seconds: 60, up: 2 }), SR);
+  assert.equal(up.scales[1], 2);
+  assert.equal(up.scales.at(-1), 4);
+});
+
+test('base sem harmonia é recusada', () => {
+  const rnd = random();
+  assert.equal(analyzeBacking(Float32Array.from({ length: SR * 10 }, () => rnd() - 0.5), SR).tonal, false);
+  assert.equal(analyzeBacking(new Float32Array(SR * 10), SR).tonal, false);
+});
+
+test('com base: quanto pior o canto, menor a nota', () => {
+  const average = (options) => {
+    const list = [1, 2].map((seed) => analyze(sung({ seed, ...options }), SR, { mode: 'backing', backing, base }));
+    list.forEach((a) => assert.equal(a.quality.problem, null));
+    return list.reduce((s, a) => s + a.summary.score, 0) / list.length;
+  };
+  const [great, good, weak, chance] = [{ error: 10 }, { error: 20 }, { error: 60 }, { error: Infinity }].map(average);
+  assert.ok(great > 8, `ótimo ${great}`);
+  assert.ok(good > 5 && good < great, `bom ${good}`);
+  assert.ok(weak < good - 1.5, `fraco ${weak}`);
+  assert.ok(chance < 3, `ao acaso ${chance}`);
+});
+
+test('com base: cantar tudo abaixo do tom tira pontos e é explicado', () => {
+  const a = analyze(sung({ seed: 2, error: 8, tuning: TUNING - 0.35 }), SR, { mode: 'backing', backing, base });
+  assert.ok(a.summary.score < 6.5, `nota ${a.summary.score}`);
+  assert.ok(coach(a).patterns.some((p) => p.id === 'bias' || p.id === 'lost'));
+});
+
+test('percebe a base vazando no microfone', () => {
+  const voice = sung({ seed: 3 });
+  assert.ok(leakage(voice, base) < 0.02);
+  const late = 2400; // 150 ms
+  const mix = voice.map((v, i) => v + 0.8 * (base[i - late] || 0));
+  assert.equal(analyze(mix, SR, { mode: 'backing', backing, base }).quality.problem, 'leak');
+});

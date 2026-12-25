@@ -9,7 +9,8 @@ const empty = () => ({
   days: [],        // dias com treino: 'AAAA-MM-DD'
   mode: 'echo',
   length: 'short',
-  analysisMode: 'acapella',
+  singWith: 'backing', // análise vocal: 'backing' (com base) ou 'acapella'
+  lateMs: 0,       // ajuste fino entre a voz e a base ao ouvir, em ms
   analyses: [],    // resumo de cada análise vocal (o áudio não é guardado)
 });
 

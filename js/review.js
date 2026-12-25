@@ -7,7 +7,9 @@ import { store } from './store.js';
 import { VOCALIZES, gradeText, isUnlocked } from './exercises.js';
 import { selectVocalize } from './train.js';
 import { ANALYSIS_RATE, analyze } from './analysis.js';
-import { coach } from './coach.js';
+import { analyzeBacking } from './backing.js';
+import { offsetAt } from './reference.js';
+import { coach, keyText } from './coach.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -16,6 +18,7 @@ const MAX_SECONDS = 8 * 60;
 const MAX_BYTES = 120 * 1024 * 1024;
 const VIEW_S = 8;           // segundos visíveis no mapa detalhado
 const PLAYHEAD = 0.35;
+const VERSION = 2;          // muda quando a nota geral muda de critério: só compara análises da mesma versão
 const COLOR = { good: '#3fc6b0', near: '#ffb547', miss: '#ff6b86', skip: '#6d6788' };
 const GRADE_TEXT = { good: 'afinada', near: 'um pouco fora', miss: 'fora da nota', skip: 'passagem, não avaliada' };
 
@@ -24,6 +27,8 @@ const PROBLEMS = {
   short: 'Encontramos poucas notas cantadas. Envie um trecho com pelo menos alguns segundos de canto.',
   mixed: 'Parece que há instrumental, outras vozes ou muito eco junto com a voz. Assim a análise pode errar bastante.',
   speech: 'Encontramos poucas notas firmes. O áudio parece mais fala do que canto, ou tem muito ruído.',
+  lost: 'Não deu para reconhecer um tom firme nesta gravação, então qualquer porcentagem seria chute. Isso acontece quando a afinação varia muito ou há poucas notas. Cante com uma base no fone: assim sabemos o tom certo e conseguimos avaliar.',
+  leak: 'A base entrou no microfone junto com a sua voz, e isso atrapalha a análise. Use fone de ouvido e grave de novo.',
 };
 
 let go = () => {};
@@ -34,6 +39,7 @@ let report = null;        // { name, audio, analysis, advice }
 let pending = null;       // relatório com aviso, esperando "ver mesmo assim"
 let view = { t: 0, selected: null };
 let player = null;
+let base = null;          // base escolhida: { name, audio, samples, info }
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const shortDate = (iso) => new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
@@ -76,11 +82,21 @@ function showError(text, canForce = false) {
 /* -------------------------------------------------------------- preparação */
 
 function renderSetup() {
-  const { analysisMode, analyses } = store.get();
-  $$('#an-setup [data-reference]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.reference === analysisMode));
-  $('#an-mode-note').textContent = analysisMode === 'backing'
-    ? 'Você cantou ouvindo uma base no fone. As notas são comparadas com a afinação padrão (Lá = 440 Hz).'
-    : 'Você cantou sem acompanhamento. As notas são comparadas entre si, na afinação que você mesmo escolheu.';
+  const { singWith } = store.get();
+  const analyses = store.get().analyses.filter((a) => a.v === VERSION);
+  const withBase = singWith === 'backing';
+  $$('#an-setup [data-reference]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.reference === singWith));
+  $('#an-mode-note').textContent = withBase
+    ? 'O jeito mais preciso. A base toca no fone enquanto você canta, e a sua voz é comparada com o tom e os acordes dela.'
+    : 'Sem acompanhamento. Descobrimos o tom pela sua própria voz, então funciona melhor para quem já canta com afinação firme.';
+  $('#an-base').hidden = !withBase;
+  $('#an-base-name').textContent = base ? base.name : 'Primeiro, escolha a base';
+  $('#an-base-info').textContent = base
+    ? `${clock(base.audio.duration)} · ${base.info.key ? `tom de ${keyText(base.info.key)}` : 'tom incerto'}`
+    : 'Um arquivo de áudio da música só com os instrumentos (playback ou karaokê).';
+  $('#an-base-pick').textContent = base ? 'Trocar a base' : 'Escolher a base';
+  $('#an-record-label').textContent = withBase ? 'Cantar com a base' : 'Gravar agora';
+  $('#an-record-start').setAttribute('aria-disabled', withBase && !base);
   $('#an-history-wrap').hidden = !analyses.length;
   const list = $('#an-history');
   list.innerHTML = '';
@@ -100,14 +116,38 @@ function renderSetup() {
 }
 
 $$('#an-setup [data-reference]').forEach((b) => b.addEventListener('click', () => {
-  store.set({ analysisMode: b.dataset.reference });
+  store.set({ singWith: b.dataset.reference });
+  showError('');
   renderSetup();
 }));
 
 $('#an-file').addEventListener('change', (e) => {
   const file = e.target.files[0];
   e.target.value = ''; // permite escolher o mesmo arquivo de novo
-  if (file) run(file, file.name.replace(/\.[^.]+$/, ''));
+  if (file) run(file.name.replace(/\.[^.]+$/, ''), () => decode(file));
+});
+
+$('#an-base-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const id = ++job;
+  showStage('working');
+  setProgress('Abrindo a base…', 0);
+  try {
+    if (file.size > MAX_BYTES) throw new UserError('O arquivo é grande demais. Envie em MP3 ou M4A, com até 8 minutos.');
+    const { audio, samples } = await decode(file);
+    if (id !== job) return;
+    setProgress('Descobrindo o tom da base…', 0.4);
+    const info = await inBackground('backing', samples);
+    if (id !== job) return;
+    if (!info.tonal) throw new UserError('Não encontramos acordes nem notas nesta base. Escolha uma com instrumentos além da percussão.');
+    base = { name: file.name.replace(/\.[^.]+$/, ''), audio, samples, info };
+    showError('');
+    renderSetup();
+  } catch (err) {
+    if (id === job) showError(err instanceof UserError ? err.message : 'Não foi possível abrir esta base. Tente em MP3, M4A ou WAV.');
+  }
 });
 
 $('#an-force').addEventListener('click', () => { if (pending) showReport(pending); });
@@ -116,13 +156,18 @@ $('#an-cancel').addEventListener('click', cancel);
 /* ---------------------------------------------------------------- gravação */
 
 $('#an-record-start').addEventListener('click', async () => {
+  const withBase = store.get().singWith === 'backing';
+  if (withBase && !base) return showError('Escolha a base antes de cantar. Se preferir cantar sem ela, use "À capela".');
   showError('');
   stopAll();
   const id = ++job;
   const ctx = getAudioContext();
   let stream;
   try {
-    if (!window.MediaRecorder) throw new Error('sem MediaRecorder');
+    if (withBase) {
+      if (!ctx.audioWorklet) return showError('Este navegador não consegue tocar a base e gravar ao mesmo tempo. Atualize o navegador ou use "À capela".');
+      await ctx.audioWorklet.addModule(new URL('./recorder-worklet.js', import.meta.url));
+    } else if (!window.MediaRecorder) throw new Error('sem MediaRecorder');
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
@@ -131,6 +176,8 @@ $('#an-record-start').addEventListener('click', async () => {
     return;
   }
   if (id !== job || $('[data-screen=analysis]').hidden) return stream.getTracks().forEach((t) => t.stop());
+  $('#an-record-note').textContent = withBase ? `Cante junto com a base no fone. Ela dura ${clock(base.audio.duration)}, e você pode parar antes.` : 'Cante normalmente.';
+  if (withBase) return recordWithBase(ctx, stream);
 
   const chunks = [];
   const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 160000 });
@@ -143,7 +190,7 @@ $('#an-record-start').addEventListener('click', async () => {
   const rec = { recorder, stream, source, release: keepAwake(), keep: false, timer: 0 };
   recording = rec;
   recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  recorder.onstop = () => { if (rec.keep) run(new Blob(chunks, { type: recorder.mimeType }), 'Minha gravação'); };
+  recorder.onstop = () => { if (rec.keep) run('Minha gravação', () => decode(new Blob(chunks, { type: recorder.mimeType }))); };
   recorder.start(1000);
   rec.timer = setInterval(() => {
     const s = (performance.now() - started) / 1000;
@@ -158,6 +205,66 @@ $('#an-record-start').addEventListener('click', async () => {
   showStage('record');
 });
 
+/** Toca a base e grava a voz no mesmo relógio, para cada nota cair no acorde certo */
+function recordWithBase(ctx, stream) {
+  const { audio } = base;
+  const song = base;
+  const rate = ctx.sampleRate;
+  const source = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, 'voice-recorder', { numberOfOutputs: 1 });
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  source.connect(node).connect(mute).connect(ctx.destination); // precisa de destino para rodar no Safari
+  const music = ctx.createBufferSource();
+  music.buffer = audio;
+  music.connect(ctx.destination);
+  const begin = ctx.currentTime + 0.5;
+  // O que se ouve sai atrasado e o que se canta entra atrasado: desconta os dois
+  const latency = (ctx.outputLatency || ctx.baseLatency || 0) + (stream.getAudioTracks()[0]?.getSettings?.().latency || 0);
+  const first = Math.round((begin + latency) * rate);
+  const voice = new Int16Array(Math.min(audio.length, MAX_SECONDS * rate)); // metade da memória de um Float32
+  let end = 0;
+  let peak = 0;
+  node.port.onmessage = ({ data: { frame, samples } }) => {
+    const at = frame - first;
+    for (let i = 0; i < samples.length; i++) {
+      const v = Math.max(-1, Math.min(1, samples[i]));
+      if (Math.abs(v) > peak) peak = Math.abs(v);
+      if (at + i >= 0 && at + i < voice.length) voice[at + i] = v * 32767;
+    }
+    end = Math.max(end, Math.min(voice.length, at + samples.length));
+  };
+  const rec = { stream, source, release: keepAwake(), keep: false, timer: 0 };
+  rec.stop = () => {
+    node.port.onmessage = null;
+    node.disconnect();
+    music.onended = null;
+    try { music.stop(); } catch { /* já terminou */ }
+    if (rec.keep) analyzeWithBase(song, voice, end, rate);
+  };
+  recording = rec;
+  music.onended = () => finishRecording();
+  music.start(begin);
+  rec.timer = setInterval(() => {
+    $('#an-level').style.width = `${Math.min(100, peak * 110)}%`;
+    $('#an-level').parentElement.dataset.hot = peak > 0.97;
+    peak = 0;
+    $('#an-time').textContent = clock(Math.max(0, ctx.currentTime - begin));
+  }, 80);
+  $('#an-time').textContent = '0:00';
+  showStage('record');
+}
+
+function analyzeWithBase(song, voice, end, rate) {
+  run(song.name, async () => {
+    if (end < rate) throw new UserError(PROBLEMS.short);
+    const audio = getAudioContext().createBuffer(1, end, rate);
+    const out = audio.getChannelData(0);
+    for (let i = 0; i < end; i++) out[i] = voice[i] / 32767;
+    return { audio, samples: await resample(audio) };
+  }, song);
+}
+
 function stopRecorder() {
   const r = recording;
   recording = null;
@@ -165,7 +272,8 @@ function stopRecorder() {
   clearInterval(r.timer);
   r.release();
   r.source.disconnect();
-  if (r.recorder.state !== 'inactive') r.recorder.stop();
+  if (r.stop) r.stop();
+  else if (r.recorder.state !== 'inactive') r.recorder.stop();
   r.stream.getTracks().forEach((t) => t.stop());
 }
 
@@ -186,7 +294,11 @@ function setProgress(text, value) {
   $('#an-progress').style.width = `${Math.round(value * 100)}%`;
 }
 
-async function run(blob, fallbackName) {
+/**
+ * @param {() => Promise<{ audio: AudioBuffer, samples: Float32Array }>} load
+ * @param {object|null} sung base que tocava durante a gravação feita aqui no app
+ */
+async function run(fallbackName, load, sung = null) {
   const id = ++job;
   pending = null;
   $('#an-error').hidden = true;
@@ -194,18 +306,19 @@ async function run(blob, fallbackName) {
   showStage('working');
   setProgress('Abrindo o áudio…', 0);
   try {
-    if (blob.size > MAX_BYTES) throw new UserError('O arquivo é grande demais. Envie em MP3 ou M4A, com até 8 minutos.');
-    const { audio, samples } = await decode(blob);
+    const { audio, samples } = await load();
     if (id !== job) return;
+    const mode = sung ? 'backing' : store.get().singWith;
+    const options = { mode, backing: mode === 'backing' ? (sung || base)?.info ?? null : null, base: sung?.samples ?? null };
     setProgress('Ouvindo cada nota…', 0);
-    const analysis = await analyzeInBackground(samples, { mode: store.get().analysisMode }, (p) => {
+    const analysis = await inBackground('voice', samples, options, (p) => {
       if (id === job) setProgress('Ouvindo cada nota…', p);
     });
     if (id !== job) return;
-    const next = { name: typed || fallbackName, named: !!typed, audio, analysis, advice: coach(analysis) };
+    const next = { name: typed || fallbackName, named: !!(typed || sung), audio, base: sung?.audio ?? null, analysis, advice: coach(analysis) };
     const { problem } = analysis.quality;
     if (!problem) return showReport(next);
-    const usable = (problem === 'mixed' || problem === 'speech') && analysis.summary.count >= 5;
+    const usable = ['mixed', 'speech', 'lost', 'leak'].includes(problem) && analysis.summary.count >= 5;
     pending = usable ? next : null;
     showError(PROBLEMS[problem], usable);
   } catch (err) {
@@ -218,6 +331,7 @@ class UserError extends Error {}
 
 /** Arquivo -> áudio mono para ouvir (taxa original) e amostras em 16 kHz para analisar */
 async function decode(blob) {
+  if (blob.size > MAX_BYTES) throw new UserError('O arquivo é grande demais. Envie em MP3 ou M4A, com até 8 minutos.');
   const ctx = getAudioContext();
   const full = await ctx.decodeAudioData(await blob.arrayBuffer());
   if (full.duration > MAX_SECONDS) throw new UserError('O áudio passa de 8 minutos. Corte só a música e envie de novo.');
@@ -227,18 +341,22 @@ async function decode(blob) {
     const channel = full.getChannelData(c);
     for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / full.numberOfChannels;
   }
+  return { audio, samples: await resample(audio) };
+}
+
+async function resample(audio) {
   const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const off = new Offline(1, Math.max(1, Math.ceil(audio.duration * ANALYSIS_RATE)), ANALYSIS_RATE);
   const source = off.createBufferSource();
   source.buffer = audio;
   source.connect(off.destination);
   source.start();
-  const samples = (await off.startRendering()).getChannelData(0);
-  return { audio, samples };
+  return (await off.startRendering()).getChannelData(0);
 }
 
-function analyzeInBackground(samples, options, onProgress) {
-  const here = () => new Promise((resolve) => setTimeout(() => resolve(analyze(samples, ANALYSIS_RATE, options)), 50));
+function inBackground(task, samples, options = {}, onProgress = () => {}) {
+  const work = () => (task === 'backing' ? analyzeBacking(samples, ANALYSIS_RATE) : analyze(samples, ANALYSIS_RATE, options));
+  const here = () => new Promise((resolve) => setTimeout(resolve, 50)).then(work);
   return new Promise((resolve, reject) => {
     let w;
     try {
@@ -253,7 +371,7 @@ function analyzeInBackground(samples, options, onProgress) {
       if (data.result) { done(); resolve(data.result); } else onProgress(data.progress);
     };
     w.onerror = (e) => { e.preventDefault(); done(); here().then(resolve, reject); };
-    w.postMessage({ samples, sampleRate: ANALYSIS_RATE, options });
+    w.postMessage({ task, samples, sampleRate: ANALYSIS_RATE, options });
   });
 }
 
@@ -275,6 +393,8 @@ function showReport(next) {
   $('#rp-good').textContent = `${good}%`;
   $('#rp-near').textContent = `${near}%`;
   $('#rp-miss').textContent = `${100 - good - near}%`;
+  $('#rp-key-label').textContent = a.mode === 'backing' && a.known ? 'Tom da base' : 'Tom provável';
+  $('#rp-sync').hidden = !next.base;
   $('#rp-key').textContent = advice.key || 'Incerto';
   $('#rp-range').textContent = s.low == null ? '—' : `${midiLabel(s.low).pt} a ${midiLabel(s.high).pt}`;
   $('#rp-range').title = s.low == null ? '' : intervalText(s.high - s.low);
@@ -287,7 +407,7 @@ function showReport(next) {
   renderNotesTable(a);
   // Análise com aviso não entra no histórico: a nota poderia enganar
   if (!a.quality.problem) store.addAnalysis({
-    name, named: next.named, mode: a.mode, score: s.score, good, error: Math.round(s.error), focus: advice.patterns[0]?.title || null,
+    v: VERSION, name, named: next.named, mode: a.mode, score: s.score, good, error: Math.round(s.error), focus: advice.patterns[0]?.title || null,
   });
   $('#an-name').value = '';
   showStage('report');
@@ -297,7 +417,7 @@ function showReport(next) {
 }
 
 function renderComparison({ name, named, analysis }, good) {
-  const before = named ? store.get().analyses.filter((x) => x.named && x.mode === analysis.mode && cleanName(x.name) === cleanName(name)).at(-1) : null;
+  const before = named ? store.get().analyses.filter((x) => x.v === VERSION && x.named && x.mode === analysis.mode && cleanName(x.name) === cleanName(name)).at(-1) : null;
   $('#rp-compare').hidden = !before;
   if (!before) return;
   const diff = analysis.summary.score - before.score;
@@ -309,9 +429,10 @@ function renderWarnings(a) {
   const list = [];
   if (a.quality.problem) list.push(PROBLEMS[a.quality.problem]);
   if (a.quality.clipped) list.push('O volume estourou em alguns pontos. Na próxima, afaste um pouco o microfone.');
-  if (a.mode === 'acapella' && Math.abs(a.reference.offset) >= 0.15 && !a.reference.slope) {
+  if (a.mode === 'acapella' && a.quality.problem !== 'lost' && Math.abs(a.reference.offset) >= 0.15 && Math.abs(a.reference.drift) < 40) {
     list.push(`Você cantou cerca de ${Math.round(Math.abs(a.reference.offset) * 100)} cents ${a.reference.offset < 0 ? 'abaixo' : 'acima'} do diapasão. À capela isso não é erro e não tirou pontos.`);
   }
+  if (a.mode === 'backing' && !a.known) list.push('Você não escolheu a base, então comparamos com a afinação padrão (Lá = 440 Hz) e deduzimos o tom pela sua voz. Escolhendo a base, o resultado fica mais preciso.');
   $('#rp-warnings').innerHTML = '';
   for (const text of list) {
     const p = document.createElement('p');
@@ -424,7 +545,18 @@ function play(from, to = report.audio.duration) {
   const gain = ctx.createGain();
   gain.gain.value = Math.min(6, 0.9 / Math.max(0.01, report.peak));
   source.connect(gain).connect(ctx.destination);
-  const p = { source, from: start, at: ctx.currentTime, to: Math.min(to, audio.duration), raf: 0 };
+  // A base acompanha a voz, um pouco mais baixa, com o ajuste de atraso escolhido
+  let music = null;
+  if (report.base && $('#rp-with-base').checked) {
+    music = ctx.createBufferSource();
+    music.buffer = report.base;
+    const soft = ctx.createGain();
+    soft.gain.value = 0.4;
+    music.connect(soft).connect(ctx.destination);
+    const at = start - store.get().lateMs / 1000;
+    music.start(ctx.currentTime + Math.max(0, -at), Math.max(0, at));
+  }
+  const p = { source, music, from: start, at: ctx.currentTime, to: Math.min(to, audio.duration), raf: 0 };
   source.start(0, start, p.to - start);
   player = p;
   syncPlayButton();
@@ -454,7 +586,7 @@ function stopPlayback() {
   if (p) {
     cancelAnimationFrame(p.raf);
     clearTimeout(p.timer);
-    try { p.source?.stop(); } catch { /* já terminou */ }
+    for (const s of [p.source, p.music]) try { s?.stop(); } catch { /* já terminou */ }
     if (!p.source) stopAll();
   }
   syncPlayButton();
@@ -470,13 +602,21 @@ $('#rp-play').addEventListener('click', () => {
   play(view.t >= analysis.duration - 0.2 ? 0 : view.t);
 });
 
+$('#rp-with-base').addEventListener('change', () => { if (player?.source) play(view.t); });
+for (const [id, step] of [['#rp-late', 40], ['#rp-early', -40]]) {
+  $(id).addEventListener('click', () => {
+    store.set({ lateMs: Math.max(-600, Math.min(600, store.get().lateMs + step)) });
+    if (player?.source) play(view.t);
+  });
+}
+
 /* ------------------------------------------------------------------ mapa */
 
 function selectNote(index) {
   view.selected = index;
   const n = index == null ? null : report.analysis.notes[index];
   $('#rp-note').textContent = n
-    ? `${midiLabel(n.target).pt} · ${n.grade === 'skip' ? '' : `${centsText(n.cents)} · `}${GRADE_TEXT[n.grade]} · ${n.dur.toFixed(1).replace('.', ',')} s`
+    ? `${midiLabel(n.target).pt} · ${n.grade === 'skip' ? '' : `${centsText(n.cents)} · `}${n.lucky ? 'perto por acaso, o trecho em volta está fora' : GRADE_TEXT[n.grade]} · ${n.dur.toFixed(1).replace('.', ',')} s`
     : 'Toque numa nota para ver os detalhes. Arraste para andar pela música.';
 }
 
@@ -555,7 +695,7 @@ function drawDetail() {
   for (let i = first; i <= last; i++) {
     const t = contour.offset + i * contour.hop;
     const m = contour.midi[i];
-    points.push({ t, midi: Number.isNaN(m) ? null : m - reference.offset - reference.slope * t });
+    points.push({ t, midi: Number.isNaN(m) ? null : m - offsetAt(reference, t) });
   }
   drawVoice(g, points, x, y);
   g.fillStyle = 'rgba(255,255,255,0.5)';
@@ -609,4 +749,4 @@ detail.addEventListener('pointerup', (e) => {
 });
 
 window.addEventListener('resize', draw);
-document.addEventListener('voxme:cleared', () => { stopPlayback(); report = null; });
+document.addEventListener('voxme:cleared', () => { stopPlayback(); report = null; if (!recording) renderSetup(); });

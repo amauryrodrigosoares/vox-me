@@ -2,6 +2,9 @@
 // Só funções puras: roda no Web Worker e também no Node, para testes.
 import { detectPitch } from './pitch.js';
 import { freqToMidi, median } from './notes.js';
+import { findKeyInChroma, inKey } from './scale.js';
+import { findReference, offsetAt, belongs, targetFor, creditOf, chanceLevel, beyondChance, localSkill } from './reference.js';
+import { leakage } from './backing.js';
 
 export const ANALYSIS_RATE = 16000; // Hz: basta para a voz e deixa a análise rápida
 const HOP_S = 0.01;
@@ -11,8 +14,8 @@ const PHRASE_GAP_S = 0.35;          // silêncio maior que isso separa frases
 const LOWEST = 34;                  // estados do segmentador, em MIDI
 const HIGHEST = 92;
 
-export const GOOD_CENTS = 20;       // até aqui, afinado
-export const NEAR_CENTS = 35;       // até aqui, um pouco fora
+export const GOOD_CENTS = 25;       // até aqui, afinado
+export const NEAR_CENTS = 45;       // até aqui, um pouco fora
 export const LONG_NOTE_S = 0.5;     // a partir daqui dá para julgar sustentação
 
 const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
@@ -218,93 +221,21 @@ function findVibrato(core, slow) {
   return rate >= 4 && rate <= 8.5 && extent >= 15 && regular >= 0.7 ? { rate, extent } : null;
 }
 
-/* --------------------------------------- 4. referência de afinação e tom */
+/* ----------------------------------------------------------- 4. tom e finais */
 
-/** Média circular das frações de semitom. R perto de 1 = notas bem alinhadas entre si. */
-function circular(points, slope = 0) {
-  let re = 0;
-  let im = 0;
-  let total = 0;
-  for (const p of points) {
-    const a = 2 * Math.PI * (p.midi - slope * p.t);
-    re += p.w * Math.cos(a);
-    im += p.w * Math.sin(a);
-    total += p.w;
-  }
-  return total ? { offset: Math.atan2(im, re) / (2 * Math.PI), R: Math.hypot(re, im) / total } : { offset: 0, R: 0 };
-}
-
-/**
- * Referência de quem canta à capela: o quanto a pessoa está acima ou abaixo do diapasão (Lá = 440 Hz)
- * e se essa referência foi subindo ou caindo durante a música.
- */
-export function fitReference(points, duration) {
-  const flat = circular(points);
-  let best = { ...flat, slope: 0 };
-  if (duration >= 20 && points.length >= 15) {
-    for (let total = -1.5; total <= 1.5001; total += 0.05) {
-      const slope = total / duration;
-      const r = circular(points, slope);
-      if (r.R > best.R) best = { ...r, slope };
-    }
-    const real = Math.abs(best.slope * duration) >= 0.2 && best.R >= 0.75 && best.R - flat.R >= 0.06;
-    if (!real) best = { ...flat, slope: 0 };
-  }
-  // Notas sem nenhum alinhamento entre si: fica o diapasão padrão
-  if (best.R < 0.3) return { offset: 0, slope: 0, R: best.R };
-  return best;
-}
-
-const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-const MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
-const SCALE = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10, 11] }; // menor aceita a sensível
-
-function correlation(a, b) {
-  const ma = mean(a);
-  const mb = mean(b);
-  let num = 0;
-  let da = 0;
-  let db = 0;
-  for (let i = 0; i < a.length; i++) {
-    num += (a[i] - ma) * (b[i] - mb);
-    da += (a[i] - ma) ** 2;
-    db += (b[i] - mb) ** 2;
-  }
-  return da && db ? num / Math.sqrt(da * db) : 0;
-}
-
-/** Tom provável (Krumhansl-Schmuckler), ou null quando não dá para ter confiança */
-export function findKey(notes) {
+/** Tom provável, ou null quando não dá para ter confiança */
+function findKey(notes) {
   if (notes.length < 12) return null;
   const hist = new Array(12).fill(0);
   for (const n of notes) hist[((Math.round(n.x) % 12) + 12) % 12] += weightOf(n);
-  let best = null;
-  for (let tonic = 0; tonic < 12; tonic++) {
-    const rotated = hist.map((_, i) => hist[(i + tonic) % 12]);
-    for (const [mode, profile] of [['major', MAJOR], ['minor', MINOR]]) {
-      const score = correlation(rotated, profile);
-      if (!best || score > best.score) best = { tonic, mode, score };
-    }
-  }
-  const total = hist.reduce((a, b) => a + b, 0);
-  const inside = SCALE[best.mode].reduce((s, d) => s + hist[(best.tonic + d) % 12], 0) / total;
-  return best.score >= 0.65 && inside >= 0.8 ? { ...best, inside } : null;
-}
-
-export const inKey = (midi, key) => !key || SCALE[key.mode].includes((((Math.round(midi) - key.tonic) % 12) + 12) % 12);
-
-/** Nota pretendida: a mais próxima, com preferência pelas que pertencem ao tom */
-function targetFor(x, key) {
-  const lo = Math.floor(x);
-  const cost = (m) => Math.abs(x - m) + (inKey(m, key) ? 0 : 0.25);
-  return cost(lo) <= cost(lo + 1) ? lo : lo + 1;
+  return findKeyInChroma(hist);
 }
 
 /**
  * Quando a voz cai muito no fim, a queda parece uma nota nova, mais grave.
  * Se ela é curta, vem antes de um silêncio e não faz parte do tom, volta a ser o final da nota.
  */
-function joinFalls(raw, key) {
+function joinFalls(raw, isIn) {
   const out = [];
   raw.forEach((n, i) => {
     const prev = out.at(-1);
@@ -312,7 +243,7 @@ function joinFalls(raw, key) {
     const step = prev ? n.x - prev.x : 0;
     const falling = prev && n.start - prev.end <= GAP_S && (!next || next.start - n.end > 0.08)
       && step < 0 && step > -1.7 && n.dur < 0.4 && n.dur < prev.dur * 0.6;
-    if (!falling || !(n.glide || (key && !inKey(n.x, key)))) { out.push(n); return; }
+    if (!falling || !(n.glide || !isIn(n.x, n.start))) { out.push(n); return; }
     const joined = { frames: [...prev.frames, ...n.frames], lead: prev.lead, start: prev.start, end: n.end, dur: n.end - prev.start };
     out[out.length - 1] = { ...joined, ...measure(joined) };
   });
@@ -321,53 +252,52 @@ function joinFalls(raw, key) {
 
 /* ------------------------------------------------------------- 5. avaliação */
 
-/** Desvio em cents -> 0 a 1 (0,7 no limite de "afinado" e 0,4 no de "um pouco fora") */
-export function centsScore(cents) {
-  const c = Math.abs(cents);
-  if (c <= 10) return 1;
-  if (c <= GOOD_CENTS) return 1 - 0.3 * ((c - 10) / (GOOD_CENTS - 10));
-  if (c <= NEAR_CENTS) return 0.7 - 0.3 * ((c - GOOD_CENTS) / (NEAR_CENTS - GOOD_CENTS));
-  return Math.max(0, 0.4 * (1 - (c - NEAR_CENTS) / 25));
-}
-
 export const gradeCents = (cents) => (Math.abs(cents) <= GOOD_CENTS ? 'good' : Math.abs(cents) <= NEAR_CENTS ? 'near' : 'miss');
 
-/**
- * Nota geral de 0 a 10 pelo erro médio em cents.
- * Notas ao acaso erram 25 cents em média (o semitom mais próximo nunca está longe),
- * então 25 já vale perto de zero; cantores profissionais ficam por volta de 10.
- * Tempo claramente fora da nota e finais instáveis descontam à parte, para a média não os esconder.
- */
-export const overallScore = (error, miss = 0, unstable = 0) =>
-  clamp(10 - 0.5 * Math.max(0, error - 9) - 6 * miss - 2 * unstable, 0, 10);
+const TRUST = 0.3; // acerto além da sorte que um trecho precisa ter para uma nota contar como afinada
+
+/** Nota geral de 0 a 10: só vale o que passa da sorte. Finais e sustentação instáveis descontam à parte. */
+export const overallScore = (skill, unstable = 0) => clamp(10 * skill ** 0.6 - 1.5 * unstable, 0, 10);
 
 /**
- * @param {Float32Array} samples áudio mono
- * @param {{ mode?: 'acapella'|'backing' }} options
- *   acapella: a referência é a própria pessoa; backing: cantou ouvindo uma base, vale o diapasão
+ * @param {Float32Array} samples áudio mono, só com a voz
+ * @param {object} options
+ *   mode: 'acapella' compara a pessoa com ela mesma; 'backing' com a afinação da base
+ *   backing: resultado de analyzeBacking, quando o app conhece a base
+ *   base: áudio da base, quando a voz foi gravada junto com ela aqui no app
  */
-export function analyze(samples, sampleRate, { mode = 'acapella' } = {}, onProgress) {
+export function analyze(samples, sampleRate, { mode = 'acapella', backing = null, base = null } = {}, onProgress) {
   const track = trackPitch(samples, sampleRate, onProgress);
   const duration = samples.length / sampleRate;
-  const point = (n) => ({ t: n.start + n.dur / 2, midi: n.center, w: weightOf(n) });
-  const refAt = (r) => (t) => r.offset + r.slope * t;
-  const build = (r) => withLeads(segment(track, refAt(r))).map((n) => ({ ...n, ...measure(n) }));
-  const fit = (list) => {
-    const p = list.filter((n) => !n.glide).map(point);
-    return fitReference(p, p.length ? p.at(-1).t - p[0].t : 0);
+  const options = { mode, backing, synced: !!base };
+  const build = (ref) => withLeads(segment(track, (t) => offsetAt(ref, t))).map((n) => ({ ...n, ...measure(n) }));
+  const pointsOf = (list) => {
+    const out = [];
+    let end = -Infinity;
+    for (const n of list) {
+      if (!n.glide) out.push({ t: n.start + n.dur / 2, midi: n.center, w: weightOf(n), opens: n.start - end > PHRASE_GAP_S });
+      end = n.end;
+    }
+    return out;
   };
 
   // Primeira passada acha a referência; a segunda divide as notas já com ela
-  const own = fit(build(fit(build({ offset: 0, slope: 0 }))));
-  const reference = mode === 'backing' ? { offset: 0, slope: 0, R: own.R } : own;
-  const ref = refAt(reference);
-  const place = (n) => ({ ...n, x: n.center - ref(n.start + n.dur / 2) });
-  let raw = build(reference).map(place);
-  raw = joinFalls(raw, findKey(raw.filter((n) => !n.glide))).map(place);
-  const key = findKey(raw.filter((n) => !n.glide));
+  const flat = { points: [{ t: 0, offset: backing?.tuning ?? 0 }] };
+  let reference = findReference(pointsOf(build(flat)), options);
+  let raw = build(reference);
+  reference = findReference(pointsOf(raw), options);
+  const place = (n) => ({ ...n, x: n.center - offsetAt(reference, n.start + n.dur / 2) });
+  raw = raw.map(place);
+  let key = backing?.key || findKey(raw.filter((n) => !n.glide));
+  const isIn = (m, t) => belongs(m, t, reference, options, key);
+  raw = joinFalls(raw, isIn).map(place);
+
+  const points = pointsOf(raw);
+  const chance = chanceLevel(points, options);
 
   const notes = raw.map((n, i) => {
-    const target = targetFor(n.x, key);
+    const middle = n.start + n.dur / 2;
+    const target = targetFor(n.x, (m) => isIn(m, middle));
     const cents = (n.x - target) * 100;
     const prev = raw[i - 1];
     const next = raw[i + 1];
@@ -377,34 +307,46 @@ export function analyze(samples, sampleRate, { mode = 'acapella' } = {}, onProgr
     const endMove = after > 0.08 ? n.endMove : 0;
     return {
       start: n.start, end: n.end, dur: n.dur, target, cents, endMove,
-      ref: ref(n.start + n.dur / 2),
+      ref: offsetAt(reference, middle),
       glide: n.glide, wobble: n.wobble, vibrato: n.vibrato,
       scoop: before > PHRASE_GAP_S ? n.scoop : 0,
       phraseStart: before > PHRASE_GAP_S,
       phraseEnd: after > PHRASE_GAP_S,
       leap: prev && before < 0.25 ? Math.round(n.x - prev.x) : 0,
-      outOfKey: !inKey(target, key) && n.dur >= 0.2 && !n.glide,
+      outOfKey: !!key && !isIn(target, middle) && n.dur >= 0.2 && !n.glide,
       grade: n.glide ? 'skip' : gradeCents(cents),
-      score: n.glide ? null : centsScore(cents),
+      lucky: false,
     };
   });
 
   const rated = notes.filter((n) => n.grade !== 'skip');
+  // Nota perto do alvo num trecho em que quase nada encaixa: foi coincidência
+  localSkill(rated.map((n) => ({ t: n.start + n.dur / 2, w: weightOf(n), cents: n.cents })), chance.mean).forEach((s, i) => {
+    if (s < TRUST && rated[i].grade === 'good') { rated[i].grade = 'near'; rated[i].lucky = true; }
+  });
   const long = rated.filter((n) => n.dur >= LONG_NOTE_S);
   const total = rated.reduce((s, n) => s + n.dur, 0);
   const share = (grade) => (total ? rated.filter((n) => n.grade === grade).reduce((s, n) => s + n.dur, 0) / total : 0);
   const unstable = long.length ? long.filter(isUnstable).length / long.length : 0;
-  const error = weightedMean(rated, (n) => Math.abs(n.cents));
   const solid = rated.filter((n) => n.dur >= 0.15).map((n) => n.target);
+  const credit = weightedMean(rated, (n) => creditOf(n.cents));
+  const skill = beyondChance(credit, chance.mean);
+  // Diferença para a sorte, em desvios padrão: abaixo de 3 não dá para afirmar que há um tom
+  const evidence = (credit - chance.mean) / Math.max(0.01, chance.spread);
+  if (evidence < 3 && !backing) key = null;
+  const offsets = reference.points.map((p) => p.offset);
+  const edge = Math.max(1, Math.round(offsets.length * 0.1)); // compara os 10% do começo com os do fim
 
   return {
     mode, duration, key, notes,
+    known: !!backing, // o app conhece a base
     contour: { midi: track.midi, hop: track.hop, offset: track.offset },
-    reference: { ...reference, drift: reference.slope * (rated.length ? rated.at(-1).end - rated[0].start : 0) * 100 },
+    reference: { ...reference, offset: median(offsets), drift: (median(offsets.slice(-edge)) - median(offsets.slice(0, edge))) * (100 / 0.9) },
     phrases: phrasesOf(notes),
     summary: {
-      score: overallScore(error, share('miss'), unstable),
-      error, unstable,
+      score: overallScore(skill, unstable),
+      skill, evidence, unstable,
+      error: weightedMean(rated, (n) => Math.abs(n.cents)),
       bias: weightedMean(rated, (n) => n.cents),
       good: share('good'), near: share('near'), miss: share('miss'),
       low: solid.length ? Math.min(...solid) : null,
@@ -412,7 +354,10 @@ export function analyze(samples, sampleRate, { mode = 'acapella' } = {}, onProgr
       sung: total,
       count: rated.length,
     },
-    quality: qualityOf(track, rated, total, duration, samples),
+    quality: qualityOf(track, rated, total, duration, samples, {
+      lost: mode === 'acapella' && (evidence < 3 || skill < 0.2),
+      leak: base ? leakage(samples, base) : 0,
+    }),
   };
 }
 
@@ -428,7 +373,7 @@ function phrasesOf(notes) {
 }
 
 /** O áudio serve para uma análise confiável? problem = null quando sim */
-function qualityOf(track, rated, sung, duration, samples) {
+function qualityOf(track, rated, sung, duration, samples, { lost, leak }) {
   const clear = track.active ? track.voiced / track.active : 0;
   const voicedS = track.voiced * track.hop;
   const steady = voicedS ? rated.filter((n) => n.dur >= 0.2).reduce((s, n) => s + n.dur, 0) / voicedS : 0;
@@ -437,7 +382,9 @@ function qualityOf(track, rated, sung, duration, samples) {
   let problem = null;
   if (track.loud < 0.004) problem = 'silent';
   else if (rated.length < 5 || sung < 3) problem = 'short';
+  else if (leak > 0.04) problem = 'leak';         // a base saiu no alto-falante
   else if (clear < 0.45) problem = 'mixed';       // instrumental, ruído ou muito eco
   else if (steady < 0.35) problem = 'speech';     // quase nenhuma nota firme
-  return { problem, clear, steady, clipped: clipped / Math.max(1, samples.length) > 0.002, duration };
+  else if (lost) problem = 'lost';                // à capela e sem um tom reconhecível
+  return { problem, clear, steady, leak, clipped: clipped / Math.max(1, samples.length) > 0.002, duration };
 }
