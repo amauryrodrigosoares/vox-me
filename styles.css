@@ -389,6 +389,10 @@ details .note, details .table-wrap { margin-top: 10px; }
 /* Base musical da análise */
 .base-card { display: grid; gap: 10px; }
 .base-card b { overflow-wrap: anywhere; }
+.base-card .segmented { margin: 0; }
+.segmented button:disabled { opacity: 0.4; }
+.base-choice { display: grid; gap: 10px; }
+.base-choice[hidden] { display: none; }
 .sync { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .sync label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .sync input { width: 20px; height: 20px; accent-color: #7c5cff; }

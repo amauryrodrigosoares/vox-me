@@ -7,7 +7,7 @@ import { store } from './store.js';
 import { VOCALIZES, gradeText, isUnlocked } from './exercises.js';
 import { selectVocalize } from './train.js';
 import { ANALYSIS_RATE, analyze } from './analysis.js';
-import { analyzeBacking } from './backing.js';
+import { analyzeBacking, softenCenter } from './backing.js';
 import { offsetAt } from './reference.js';
 import { coach, keyText } from './coach.js';
 
@@ -39,7 +39,13 @@ let report = null;        // { name, audio, analysis, advice }
 let pending = null;       // relatório com aviso, esperando "ver mesmo assim"
 let view = { t: 0, selected: null };
 let player = null;
-let base = null;          // base escolhida: { name, audio, samples, info }
+let base = null;          // base escolhida: { name, audio, soft, info, vocals: null|'no'|'yes', guide: 'voice'|'soft' }
+let preview = null;
+
+// Cantar imitando uma voz é mais fácil: a evolução só compara análises feitas do mesmo jeito
+const GUIDES = { solo: 'só com a base', voice: 'com o cantor de guia', soft: 'com o cantor mais baixo' };
+const guideOf = (b) => (b.vocals === 'yes' ? b.guide : 'solo');
+const heard = (b) => (guideOf(b) === 'soft' ? b.soft : b.audio);
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const shortDate = (iso) => new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
@@ -55,6 +61,7 @@ export function enterAnalysis(navigate) {
 
 /** Saiu da tela: interrompe o que estiver em andamento, mas mantém o relatório pronto */
 export function leaveAnalysis() {
+  stopPreview();
   stopPlayback();
   if (recording || !$('#an-working').hidden) cancel();
 }
@@ -93,10 +100,25 @@ function renderSetup() {
   $('#an-base-name').textContent = base ? base.name : 'Primeiro, escolha a base';
   $('#an-base-info').textContent = base
     ? `${clock(base.audio.duration)} · ${base.info.key ? `tom de ${keyText(base.info.key)}` : 'tom incerto'}`
-    : 'Um arquivo de áudio da música só com os instrumentos (playback ou karaokê).';
+    : 'Pode ser só o instrumental (playback ou karaokê) ou a música completa, com o cantor.';
   $('#an-base-pick').textContent = base ? 'Trocar a base' : 'Escolher a base';
   $('#an-record-label').textContent = withBase ? 'Cantar com a base' : 'Gravar agora';
-  $('#an-record-start').setAttribute('aria-disabled', withBase && !base);
+  $('#an-vocals').hidden = !base;
+  $('#an-guide').hidden = base?.vocals !== 'yes';
+  $('#an-preview').hidden = !base?.vocals;
+  $$('[data-vocals]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.vocals === base?.vocals));
+  $$('[data-guide]').forEach((b) => {
+    b.setAttribute('aria-pressed', b.dataset.guide === base?.guide);
+    b.disabled = b.dataset.guide === 'soft' && !base?.soft;
+  });
+  if (base) {
+    $('#an-guide-note').textContent = !base.soft
+      ? 'Este arquivo é mono ou quase, então não dá para abaixar só a voz do cantor.'
+      : base.guide === 'soft'
+        ? 'Abafamos o centro do som, onde a voz costuma ficar. Funciona bem em algumas músicas e mal em outras: ouça a prévia antes.'
+        : 'Bom para aprender a música. Seguir uma voz é mais fácil, então o relatório avisa que houve guia.';
+  }
+  $('#an-record-start').setAttribute('aria-disabled', withBase && !base?.vocals);
   $('#an-history-wrap').hidden = !analyses.length;
   const list = $('#an-history');
   list.innerHTML = '';
@@ -106,7 +128,7 @@ function renderSetup() {
     const name = document.createElement('b');
     name.textContent = a.name;
     const info = document.createElement('small');
-    info.textContent = `${shortDate(a.date)} · ${a.good}% do tempo afinado${a.focus ? ` · ${a.focus}` : ''}`;
+    info.textContent = `${shortDate(a.date)} · ${a.good}% do tempo afinado${GUIDES[a.guide] ? ` · ${GUIDES[a.guide]}` : ''}${a.focus ? ` · ${a.focus}` : ''}`;
     text.append(name, info);
     const score = document.createElement('strong');
     score.textContent = gradeText(a.score / 10);
@@ -124,25 +146,52 @@ $$('#an-setup [data-reference]').forEach((b) => b.addEventListener('click', () =
 $('#an-file').addEventListener('change', (e) => {
   const file = e.target.files[0];
   e.target.value = ''; // permite escolher o mesmo arquivo de novo
+  stopPreview();
   if (file) run(file.name.replace(/\.[^.]+$/, ''), () => decode(file));
 });
+
+$$('[data-vocals]').forEach((b) => b.addEventListener('click', () => { stopPreview(); base.vocals = b.dataset.vocals; showError(''); renderSetup(); }));
+$$('[data-guide]').forEach((b) => b.addEventListener('click', () => { stopPreview(); base.guide = b.dataset.guide; renderSetup(); }));
+
+/** Alguns segundos do que vai tocar no fone, já com a voz do cantor abafada se for o caso */
+$('#an-preview').addEventListener('click', () => {
+  if (preview) return stopPreview();
+  stopAll();
+  const ctx = getAudioContext();
+  const audio = heard(base);
+  const source = ctx.createBufferSource();
+  source.buffer = audio;
+  source.connect(ctx.destination);
+  source.onended = () => { if (preview === source) stopPreview(); };
+  source.start(0, audio.duration * 0.35, 15); // depois da introdução, onde costuma haver voz
+  preview = source;
+  $('#an-preview').textContent = '❚❚ Parar a prévia';
+});
+
+function stopPreview() {
+  const source = preview;
+  preview = null;
+  try { source?.stop(); } catch { /* já terminou */ }
+  $('#an-preview').textContent = '▶ Ouvir uma prévia';
+}
 
 $('#an-base-file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
+  stopPreview();
   const id = ++job;
   showStage('working');
   setProgress('Abrindo a base…', 0);
   try {
     if (file.size > MAX_BYTES) throw new UserError('O arquivo é grande demais. Envie em MP3 ou M4A, com até 8 minutos.');
-    const { audio, samples } = await decode(file);
+    const { audio, samples, soft } = await decode(file, true);
     if (id !== job) return;
     setProgress('Descobrindo o tom da base…', 0.4);
     const info = await inBackground('backing', samples);
     if (id !== job) return;
     if (!info.tonal) throw new UserError('Não encontramos acordes nem notas nesta base. Escolha uma com instrumentos além da percussão.');
-    base = { name: file.name.replace(/\.[^.]+$/, ''), audio, samples, info };
+    base = { name: file.name.replace(/\.[^.]+$/, ''), audio, soft, info, vocals: null, guide: 'voice' };
     showError('');
     renderSetup();
   } catch (err) {
@@ -158,6 +207,8 @@ $('#an-cancel').addEventListener('click', cancel);
 $('#an-record-start').addEventListener('click', async () => {
   const withBase = store.get().singWith === 'backing';
   if (withBase && !base) return showError('Escolha a base antes de cantar. Se preferir cantar sem ela, use "À capela".');
+  if (withBase && !base.vocals) return showError('Antes de cantar, responda se a música tem alguém cantando.');
+  stopPreview();
   showError('');
   stopAll();
   const id = ++job;
@@ -207,8 +258,8 @@ $('#an-record-start').addEventListener('click', async () => {
 
 /** Toca a base e grava a voz no mesmo relógio, para cada nota cair no acorde certo */
 function recordWithBase(ctx, stream) {
-  const { audio } = base;
-  const song = base;
+  const audio = heard(base);
+  const song = { name: base.name, info: base.info, audio, guide: guideOf(base) };
   const rate = ctx.sampleRate;
   const source = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'voice-recorder', { numberOfOutputs: 1 });
@@ -261,6 +312,7 @@ function analyzeWithBase(song, voice, end, rate) {
     const audio = getAudioContext().createBuffer(1, end, rate);
     const out = audio.getChannelData(0);
     for (let i = 0; i < end; i++) out[i] = voice[i] / 32767;
+    song.samples = await resample(song.audio); // para conferir se vazou no microfone
     return { audio, samples: await resample(audio) };
   }, song);
 }
@@ -315,7 +367,7 @@ async function run(fallbackName, load, sung = null) {
       if (id === job) setProgress('Ouvindo cada nota…', p);
     });
     if (id !== job) return;
-    const next = { name: typed || fallbackName, named: !!(typed || sung), audio, base: sung?.audio ?? null, analysis, advice: coach(analysis) };
+    const next = { name: typed || fallbackName, named: !!(typed || sung), audio, base: sung?.audio ?? null, guide: sung ? sung.guide : mode === 'backing' ? 'upload' : null, analysis, advice: coach(analysis) };
     const { problem } = analysis.quality;
     if (!problem) return showReport(next);
     const usable = ['mixed', 'speech', 'lost', 'leak'].includes(problem) && analysis.summary.count >= 5;
@@ -330,7 +382,7 @@ async function run(fallbackName, load, sung = null) {
 class UserError extends Error {}
 
 /** Arquivo -> áudio mono para ouvir (taxa original) e amostras em 16 kHz para analisar */
-async function decode(blob) {
+async function decode(blob, withSoft = false) {
   if (blob.size > MAX_BYTES) throw new UserError('O arquivo é grande demais. Envie em MP3 ou M4A, com até 8 minutos.');
   const ctx = getAudioContext();
   const full = await ctx.decodeAudioData(await blob.arrayBuffer());
@@ -341,7 +393,13 @@ async function decode(blob) {
     const channel = full.getChannelData(c);
     for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / full.numberOfChannels;
   }
-  return { audio, samples: await resample(audio) };
+  let soft = null;
+  const quiet = withSoft && full.numberOfChannels === 2 && softenCenter(full.getChannelData(0), full.getChannelData(1), full.sampleRate);
+  if (quiet) {
+    soft = ctx.createBuffer(1, full.length, full.sampleRate);
+    soft.getChannelData(0).set(quiet);
+  }
+  return { audio, soft, samples: await resample(audio) };
 }
 
 async function resample(audio) {
@@ -386,7 +444,7 @@ function showReport(next) {
   const near = Math.round(s.near * 100);
   view = { t: a.notes[0]?.start ?? 0, selected: null };
 
-  $('#rp-name').textContent = name;
+  $('#rp-name').textContent = GUIDES[next.guide] ? `${name} · ${GUIDES[next.guide]}` : name;
   $('#rp-verdict').textContent = a.quality.problem ? 'Resultado pouco confiável' : advice.verdict;
   $('#rp-score').textContent = gradeText(s.score / 10);
   $('#rp-bar').innerHTML = ['good', 'near', 'miss'].map((g) => `<div style="flex-grow:${s[g]};background:${COLOR[g]}"></div>`).join('');
@@ -407,7 +465,7 @@ function showReport(next) {
   renderNotesTable(a);
   // Análise com aviso não entra no histórico: a nota poderia enganar
   if (!a.quality.problem) store.addAnalysis({
-    v: VERSION, name, named: next.named, mode: a.mode, score: s.score, good, error: Math.round(s.error), focus: advice.patterns[0]?.title || null,
+    v: VERSION, guide: next.guide, name, named: next.named, mode: a.mode, score: s.score, good, error: Math.round(s.error), focus: advice.patterns[0]?.title || null,
   });
   $('#an-name').value = '';
   showStage('report');
@@ -416,8 +474,9 @@ function showReport(next) {
   draw();
 }
 
-function renderComparison({ name, named, analysis }, good) {
-  const before = named ? store.get().analyses.filter((x) => x.v === VERSION && x.named && x.mode === analysis.mode && cleanName(x.name) === cleanName(name)).at(-1) : null;
+function renderComparison({ name, named, guide, analysis }, good) {
+  const same = (x) => (x.guide === undefined && x.mode === 'backing' ? 'solo' : x.guide ?? null) === guide;
+  const before = named ? store.get().analyses.filter((x) => x.v === VERSION && same(x) && x.named && x.mode === analysis.mode && cleanName(x.name) === cleanName(name)).at(-1) : null;
   $('#rp-compare').hidden = !before;
   if (!before) return;
   const diff = analysis.summary.score - before.score;

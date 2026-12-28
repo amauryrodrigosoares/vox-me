@@ -248,6 +248,22 @@
         <div class="card base-card" id="an-base">
           <div><b id="an-base-name"></b><p class="note" id="an-base-info"></p></div>
           <label class="btn ghost file"><input id="an-base-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus,.aac,.flac"><span id="an-base-pick"></span></label>
+          <div class="base-choice" id="an-vocals" hidden>
+            <b id="an-vocals-q">Essa música tem alguém cantando?</b>
+            <div class="segmented" role="group" aria-labelledby="an-vocals-q">
+              <button data-vocals="no">Não, só instrumental</button>
+              <button data-vocals="yes">Sim, tem voz</button>
+            </div>
+          </div>
+          <div class="base-choice" id="an-guide" hidden>
+            <b id="an-guide-q">Como você quer cantar?</b>
+            <div class="segmented" role="group" aria-labelledby="an-guide-q">
+              <button data-guide="voice">Junto com o cantor</button>
+              <button data-guide="soft">Cantor mais baixo</button>
+            </div>
+            <p class="note" id="an-guide-note"></p>
+          </div>
+          <button class="btn ghost small" id="an-preview" hidden>▶ Ouvir uma prévia</button>
         </div>
         <button class="btn primary big" id="an-record-start"><span class="rec-dot"></span><span id="an-record-label"></span></button>
         <label class="btn ghost big file"><input id="an-file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus,.aac,.flac">Enviar voz já gravada</label>

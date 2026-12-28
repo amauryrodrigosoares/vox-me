@@ -95,7 +95,7 @@ export function analyzeBacking(samples, sampleRate) {
   // Tom principal: o do trecho mais longo, para uma modulação não confundir
   const scales = scalePath(blocks);
   const main = scales.reduce((best, s, _, all) => (all.filter((v) => v === s).length > all.filter((v) => v === best).length ? s : best), scales[0]);
-  const key = findKeyInChroma(sum(blocks.filter((_, i) => scales[i] === main)), 0.55);
+  const key = findKeyInChroma(sum(blocks.filter((_, i) => scales[i] === main)), 0.55, main);
   const chords = chroma.map((_, i) => {
     const c = sum(chroma.slice(Math.max(0, i - 1), i + 2));
     const top = Math.max(...c);
@@ -172,6 +172,10 @@ export function leakage(voice, base) {
     const v = Math.abs(cr[(l + N) % N]);
     if (v > top) { top = v; lag = l; }
   }
+  let noise = 0;
+  for (let l = -1600; l <= 12800; l++) noise += cr[(l + N) % N] ** 2 / 14401;
+  // Cópia da base dá um pico nítido (acima de 100). Cantar em uníssono com o cantor dela, não (menos de 10)
+  if (top < 20 * Math.sqrt(noise)) return 0;
   // 2. Coerência já alinhada: a parte da gravação que é cópia da base
   const M = 4096;
   const xr = new Float64Array(M / 2);
@@ -208,4 +212,36 @@ export function leakage(voice, base) {
     all += vv[f];
   }
   return all ? copied / all : 0;
+}
+
+/**
+ * Abafa o que está no centro do estéreo, onde a voz do cantor costuma ficar.
+ * Os graves do centro (baixo e bumbo) voltam, para a música não perder o corpo.
+ * @returns {Float32Array|null} null quando os dois lados são quase iguais e não sobraria música
+ */
+export function softenCenter(left, right, sampleRate) {
+  const n = left.length;
+  const k = 1 - Math.exp((-2 * Math.PI * 90) / sampleRate);
+  const out = new Float32Array(n);
+  let a = 0;
+  let b = 0;
+  let center = 0;
+  let sides = 0;
+  let energy = 0;
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const mid = (left[i] + right[i]) / 2;
+    const side = (left[i] - right[i]) / 2;
+    a += k * (mid - a);
+    b += k * (a - b);
+    out[i] = side + b;
+    center += mid * mid;
+    sides += side * side;
+    energy += out[i] * out[i];
+    peak = Math.max(peak, Math.abs(out[i]));
+  }
+  if (!center || sides < 0.01 * center) return null;
+  const gain = Math.min(3, Math.sqrt(center / energy), 0.98 / peak); // volume parecido com o original
+  for (let i = 0; i < n; i++) out[i] *= gain;
+  return out;
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from '../js/analysis.js';
-import { analyzeBacking, leakage } from '../js/backing.js';
+import { analyzeBacking, leakage, softenCenter } from '../js/backing.js';
 import { coach, keyText } from '../js/coach.js';
 import { SR, random } from './synthetic-voice.mjs';
 import { singer, band } from './realistic-singer.mjs';
@@ -55,4 +55,46 @@ test('percebe a base vazando no microfone', () => {
   const late = 2400; // 150 ms
   const mix = voice.map((v, i) => v + 0.8 * (base[i - late] || 0));
   assert.equal(analyze(mix, SR, { mode: 'backing', backing, base }).quality.problem, 'leak');
+});
+
+/* ------------------------------------------------- música com alguém cantando */
+
+// Outro cantor na mesma melodia, um pouco mais alto que os instrumentos
+const guide = sung({ seed: 2, take: 1, error: 9 });
+const rms = (x) => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+const level = (1.3 * rms(base)) / rms(guide);
+const full = base.map((v, i) => v + level * (guide[i] || 0));
+
+test('música com voz: acha o tom e separa quem canta bem de quem não canta', () => {
+  const info = analyzeBacking(full, SR);
+  assert.ok(Math.abs(info.tuning - TUNING) < 0.05, `afinação ${info.tuning}`);
+  assert.equal(keyText(info.key), 'Ré maior');
+  assert.ok(info.scales.every((s) => s === 2));
+  const [good, chance] = [15, Infinity].map((error) => analyze(sung({ seed: 2, take: 2, error }), SR, { mode: 'backing', backing: info, base: full }));
+  assert.equal(good.quality.problem, null, 'cantar junto com o cantor não é vazamento');
+  assert.ok(good.summary.score > 6.5, `bom ${good.summary.score}`);
+  assert.ok(chance.summary.score < 3.5, `ao acaso ${chance.summary.score}`);
+});
+
+test('música com voz: percebe o cantor vazando no microfone', () => {
+  const info = analyzeBacking(full, SR);
+  const mine = sung({ seed: 5, error: 15 });
+  const mix = mine.map((v, i) => v + 0.8 * (full[i - 2400] || 0));
+  assert.equal(analyze(mix, SR, { mode: 'backing', backing: info, base: full }).quality.problem, 'leak');
+});
+
+test('abafa a voz no centro do estéreo e mantém os instrumentos', () => {
+  const n = 20 * SR;
+  const other = band({ seconds, tuning: TUNING, root: 57 });
+  const mixed = (voice) => softenCenter(
+    Float32Array.from({ length: n }, (_, i) => base[i] + voice * (guide[i] || 0)),
+    Float32Array.from({ length: n }, (_, i) => other[i] + voice * (guide[i] || 0)), SR);
+  const without = mixed(0);
+  const withVoice = mixed(level);
+  // O que a voz deixou para trás, comparado com o que ela era
+  const scale = without.reduce((s, v, i) => s + v * withVoice[i], 0) / without.reduce((s, v) => s + v * v, 0);
+  const rest = rms(withVoice.map((v, i) => v / scale - without[i])) / (level * rms(guide));
+  assert.ok(rest < 0.35, `sobrou ${rest}`);
+  assert.ok(rms(withVoice) > 0.3 * rms(base));
+  assert.equal(softenCenter(base, base, SR), null, 'arquivo mono não tem o que abafar');
 });

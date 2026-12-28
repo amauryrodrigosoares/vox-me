@@ -19,20 +19,22 @@ function correlation(a, b) {
   return da && db ? num / Math.sqrt(da * db) : 0;
 }
 
-/** Tom provável a partir do peso de cada classe de altura (0 = Dó), ou null sem confiança */
-export function findKeyInChroma(hist, minInside = 0.8) {
+/** Tom provável a partir do peso de cada classe de altura (0 = Dó), ou null sem confiança.
+ * scale: tônica da escala maior já conhecida; aí só falta decidir entre ela e a menor relativa */
+export function findKeyInChroma(hist, minInside = 0.8, scale = null) {
   const total = hist.reduce((a, b) => a + b, 0);
   if (!total) return null;
   let best = null;
   for (let tonic = 0; tonic < 12; tonic++) {
     const rotated = hist.map((_, i) => hist[(i + tonic) % 12]);
     for (const [mode, profile] of [['major', MAJOR], ['minor', MINOR]]) {
+      if (scale != null && tonic !== (mode === 'major' ? scale : (scale + 9) % 12)) continue;
       const score = correlation(rotated, profile);
       if (!best || score > best.score) best = { tonic, mode, score };
     }
   }
   const inside = SCALE[best.mode].reduce((s, d) => s + hist[(best.tonic + d) % 12], 0) / total;
-  return best.score >= 0.65 && inside >= minInside ? { ...best, inside } : null;
+  return best.score >= (scale == null ? 0.65 : 0.4) && inside >= minInside ? { ...best, inside } : null;
 }
 
 export const inKey = (midi, key) => !key || SCALE[key.mode].includes(mod12(Math.round(midi) - key.tonic));

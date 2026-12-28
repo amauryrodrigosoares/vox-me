@@ -55,6 +55,7 @@ O áudio (até 8 minutos) é analisado no próprio aparelho, num Web Worker, e n
 1. **Altura:** YIN a cada 10 ms, com limiar relativo ao volume da gravação e correção de saltos de oitava.
 2. **Notas:** Viterbi sobre os semitons, em que trocar de nota tem um custo. Assim o vibrato não divide a nota.
 3. **Referência com base:** a pessoa escolhe a base, o app toca no fone e grava a voz no mesmo relógio. A afinação, o tom (inclusive modulações) e os acordes vêm da base. Se ela vazar no microfone, o app avisa.
+   A música pode ter voz: a pessoa diz se tem alguém cantando e escolhe cantar **junto com o cantor** ou com ele **mais baixo** (o app abafa o centro do estéreo, com resultado que varia de música para música). A evolução só compara análises feitas do mesmo jeito.
 4. **Referência à capela:** um Viterbi acha a escala e a afinação própria da pessoa, que pode andar um pouco entre as frases. Se o resultado não for claramente melhor que a sorte, o app diz que não deu para avaliar.
 5. **Avaliação:** centro de cada nota em cents (até 25 afinado, até 45 um pouco fora), oscilação, queda no final e entrada por baixo. Portamento não é avaliado e vibrato não desconta.
 6. **Orientação:** padrões que se repetem, trechos para rever com áudio e o vocalize indicado.

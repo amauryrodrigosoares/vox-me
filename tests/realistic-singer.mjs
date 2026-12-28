@@ -8,14 +8,16 @@ const MAJOR = [0, 2, 4, 5, 7, 9, 11];
  * error: erro típico de cada nota, em cents (desvio padrão). Infinity = alturas ao acaso
  * wander: quanto a referência anda a cada frase, em cents
  * tuning: afinação da pessoa em semitons (sem valor = qualquer uma, como à capela)
+ * take: outra pessoa cantando a mesma melodia (seed define a melodia; take, a interpretação)
  * spoiled: fração de frases em que a pessoa desafina de propósito (cada nota até 150 cents fora)
  */
-export function singer({ seed = 1, error = 20, wander = 8, spoiled = 0, seconds = 60, root = 50, chromatic = 0.03, tuning: fixed = null } = {}) {
+export function singer({ seed = 1, error = 20, wander = 8, spoiled = 0, seconds = 60, root = 50, chromatic = 0.03, tuning: fixed = null, take = null } = {}) {
   const uniform = random(seed * 7919 + 13);
   for (let i = 0; i < 5; i++) uniform();
-  const normal = () => Math.sqrt(-2 * Math.log(uniform() + 1e-12)) * Math.cos(2 * Math.PI * uniform());
-  const own = uniform() - 0.5;
-  const tuning = fixed ?? own;
+  const own = take == null ? uniform : random(take * 104729 + seed);
+  const normal = () => Math.sqrt(-2 * Math.log(own() + 1e-12)) * Math.cos(2 * Math.PI * own());
+  const free = uniform() - 0.5;
+  const tuning = fixed ?? free;
   const notes = [];
   let t = 0.4;
   let degree = 0;
@@ -37,7 +39,7 @@ export function singer({ seed = 1, error = 20, wander = 8, spoiled = 0, seconds 
     let midi = root + 12 * octave + MAJOR[degree - 7 * octave];
     if (uniform() < chromatic) midi += 1;
     const dur = left ? 0.16 + uniform() ** 2 * 0.6 : 0.6 + uniform() * 0.8;
-    let off = error === Infinity ? (uniform() - 0.5) * 4 : (error / 100) * normal();
+    let off = error === Infinity ? (own() - 0.5) * 4 : (error / 100) * normal();
     if (spoiledPhrase) off = (uniform() - 0.5) * 3;
     notes.push({ start: t, end: t + dur, midi, sung: midi + tuning + shift + off, off: off * 100, spoiled: spoiledPhrase });
     t += dur;
@@ -49,10 +51,10 @@ export function singer({ seed = 1, error = 20, wander = 8, spoiled = 0, seconds 
   let pitch = null;
   notes.forEach((n, k) => {
     const opens = !k || notes[k - 1].last;
-    if (opens) pitch = n.sung - 0.5 - uniform() * 1.2; // entra por baixo e escorrega
-    const vibrato = n.end - n.start > 0.6 ? 0.25 + uniform() * 0.3 : 0;
-    const consonant = uniform() < 0.4 ? 0.035 : 0;
-    const fall = n.last || k === notes.length - 1 ? 0.15 + uniform() * 0.5 : 0;
+    if (opens) pitch = n.sung - 0.5 - own() * 1.2; // entra por baixo e escorrega
+    const vibrato = n.end - n.start > 0.6 ? 0.25 + own() * 0.3 : 0;
+    const consonant = own() < 0.4 ? 0.035 : 0;
+    const fall = n.last || k === notes.length - 1 ? 0.15 + own() * 0.5 : 0;
     for (let i = Math.floor(n.start * SR); i < Math.floor(n.end * SR); i++) {
       const at = i / SR - n.start;
       const rest = n.end - i / SR;
@@ -69,7 +71,7 @@ export function singer({ seed = 1, error = 20, wander = 8, spoiled = 0, seconds 
       out[i] = 0.15 * v * env;
     }
   });
-  for (let i = 0; i < out.length; i++) out[i] += (uniform() - 0.5) * 0.006;
+  for (let i = 0; i < out.length; i++) out[i] += (own() - 0.5) * 0.006;
   return { samples: out, notes };
 }
 
